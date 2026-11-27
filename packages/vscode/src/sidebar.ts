@@ -1,25 +1,30 @@
-// The Tether sidebar: every session, grouped by repository, with search over their content.
-// The webview never calls the daemon; it posts messages and this host does the fetches.
+// The Tether sidebar: repository → checkout (branch or worktree) → session, search over their
+// content, and an Archived section. The webview never calls the daemon; it posts messages and
+// this host does the fetches.
 import * as vscode from "vscode";
 import { randomBytes } from "node:crypto";
-import { fetchGroups, resolveRepo, where, age, tilde, type Session, type Group } from "./sessions";
+import { fetchGroups, resolveCheckout, subfolder, age, tilde, type Session, type Group, type Subgroup, type Result, type Checkout } from "./sessions";
 
 export type SortMode = "recent" | "name" | "custom";
 
 const SORT_KEY = "tether.groupSort";
 const ORDER_KEY = "tether.groupOrder";
 const COLLAPSED_KEY = "tether.collapsed";
+const SUB_OPEN_KEY = "tether.subgroupOpen";
+const ARCHIVED_OPEN_KEY = "tether.archivedOpen";
 const TICK_MS = 15_000;
 
+type Toggle = { type: "toggle"; scope: "group" | "sub" | "archived"; key: string; open: boolean };
 type FromWebview =
   | { type: "query"; seq: number; query: string }
   | { type: "open"; id: string }
-  | { type: "toggle"; repo_root: string; collapsed: boolean }
+  | Toggle
   | { type: "reorder"; order: string[] }
   | { type: "installAgent" };
 
-type Row = { id: string; title: string; meta: string; age: string; hits: { who: string; snippet: string }[] };
-type ViewGroup = { repo_root: string; name: string; path: string; current: boolean; collapsed: boolean; rows: Row[] };
+type ViewRow = { id: string; title: string; meta: string; age: string; archived: boolean; hits: { who: string; snippet: string }[] };
+type ViewSub = { key: string; kind: Subgroup["kind"]; name: string; detail: string; path: string; deleted: boolean; current: boolean; open: boolean; count: number; age: string; rows: ViewRow[] };
+type ViewGroup = { key: string; name: string; path: string; deleted: boolean; current: boolean; open: boolean; count: number; flat: boolean; subs: ViewSub[] };
 
 const WHO: Record<string, string> = { user: "You", assistant: "Claude", meta: "Title" };
 
@@ -27,7 +32,6 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   static readonly viewId = "tether.sessions";
   private view?: vscode.WebviewView;
   private inflight?: AbortController;
-  private currentRepos: Promise<Set<string>>;
   readonly sessions = new Map<string, Session>();
   knownFolders: string[] = [];
 
@@ -35,13 +39,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     private readonly context: vscode.ExtensionContext,
     private readonly onOpen: (s: Session) => void,
   ) {
-    this.currentRepos = this.resolveCurrent();
-    context.subscriptions.push(
-      vscode.workspace.onDidChangeWorkspaceFolders(() => {
-        this.currentRepos = this.resolveCurrent();
-        this.refresh();
-      }),
-    );
+    context.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(() => this.refresh()));
   }
 
   resolveWebviewView(view: vscode.WebviewView) {
@@ -71,19 +69,29 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     this.refresh();
   }
 
+  // The live (not archived) sessions of a group or subgroup, read fresh: during a search the
+  // view only holds the matches.
+  async members(scope: "group" | "sub", key: string): Promise<Result[]> {
+    const { groups } = await fetchGroups("");
+    for (const g of groups) {
+      if (scope === "group" && g.repo_root === key) return g.subgroups.flatMap((s) => s.sessions);
+      for (const s of g.subgroups) if (scope === "sub" && s.key === key) return s.sessions;
+    }
+    return [];
+  }
+
   private post(m: unknown) {
     void this.view?.webview.postMessage(m);
   }
 
-  // The repos of the open workspace folders: their group is pinned first.
-  private async resolveCurrent(): Promise<Set<string>> {
-    const out = new Set<string>();
+  // Where the open workspace folders are: their group and checkout are pinned and opened.
+  private async currentCheckouts(): Promise<Checkout[]> {
+    const out: Checkout[] = [];
     for (const f of vscode.workspace.workspaceFolders ?? []) {
-      out.add(f.uri.fsPath);
       try {
-        out.add(await resolveRepo(f.uri.fsPath));
+        out.push(await resolveCheckout(f.uri.fsPath));
       } catch {
-        // Daemon down: the folder path alone still matches a non-git group.
+        out.push({ repo_root: f.uri.fsPath, worktree: f.uri.fsPath, branch: null });
       }
     }
     return out;
@@ -96,19 +104,14 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         if (s) this.onOpen(s);
         break;
       }
-      case "toggle": {
-        const set = new Set(this.context.globalState.get<string[]>(COLLAPSED_KEY) ?? []);
-        if (m.collapsed) set.add(m.repo_root);
-        else set.delete(m.repo_root);
-        await this.context.globalState.update(COLLAPSED_KEY, [...set]);
+      case "toggle":
+        await this.saveToggle(m);
         break;
-      }
-      case "reorder": {
+      case "reorder":
         await this.context.globalState.update(ORDER_KEY, m.order);
         await this.context.globalState.update(SORT_KEY, "custom");
         this.refresh();
         break;
-      }
       case "installAgent": {
         const t = vscode.window.createTerminal("Tether");
         t.show();
@@ -121,55 +124,114 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     }
   }
 
+  private async saveToggle(m: Toggle) {
+    const gs = this.context.globalState;
+    if (m.scope === "archived") return gs.update(ARCHIVED_OPEN_KEY, m.open);
+    if (m.scope === "group") {
+      const set = new Set(gs.get<string[]>(COLLAPSED_KEY) ?? []);
+      if (m.open) set.delete(m.key);
+      else set.add(m.key);
+      return gs.update(COLLAPSED_KEY, [...set]);
+    }
+    return gs.update(SUB_OPEN_KEY, { ...(gs.get<Record<string, boolean>>(SUB_OPEN_KEY) ?? {}), [m.key]: m.open });
+  }
+
   private async runQuery(seq: number, query: string) {
     this.inflight?.abort();
     const ac = (this.inflight = new AbortController());
     try {
-      const [groups, current] = await Promise.all([fetchGroups(query, ac.signal), this.currentRepos]);
-      if (ac.signal.aborted) return;
       const searching = query.trim() !== "";
-      if (!searching) this.knownFolders = groups.map((g) => g.repo_root);
-      const collapsed = new Set(this.context.globalState.get<string[]>(COLLAPSED_KEY) ?? []);
-      const view: ViewGroup[] = this.order(groups, current, searching).map((g) => ({
-        repo_root: g.repo_root,
-        name: g.name,
-        path: tilde(g.repo_root),
-        current: current.has(g.repo_root),
-        collapsed: !searching && collapsed.has(g.repo_root),
-        rows: g.sessions.map((s) => {
-          this.sessions.set(s.id, s);
-          const meta = [where(s), s.hit_count ? `${s.hit_count} ${s.hit_count === 1 ? "hit" : "hits"}` : ""].filter(Boolean).join(" · ");
-          return {
-            id: s.id,
-            title: s.title,
-            meta,
-            age: age(s.updated_at),
-            hits: (s.hits ?? []).slice(0, 2).map((h) => ({ who: h.kind === "tool" ? "Tool" : (WHO[h.role] ?? h.role), snippet: h.snippet })),
-          };
-        }),
-      }));
-      this.post({ type: "results", seq, query: query.trim(), groups: view, sortable: !searching });
+      const [data, current] = await Promise.all([fetchGroups(query, ac.signal), this.currentCheckouts()]);
+      if (ac.signal.aborted) return;
+      if (!searching) this.knownFolders = data.groups.map((g) => g.repo_root);
+      const gs = this.context.globalState;
+      const collapsed = new Set(gs.get<string[]>(COLLAPSED_KEY) ?? []);
+      const subOpen = gs.get<Record<string, boolean>>(SUB_OPEN_KEY) ?? {};
+      const groupNames = new Map(data.groups.map((g) => [g.repo_root, g.name]));
+
+      const groups: ViewGroup[] = this.order(data.groups, current, searching).map((g) => {
+        const isCurrent = current.some((c) => c.repo_root === g.repo_root);
+        const flat = g.subgroups.length === 1;
+        const subs = orderSubs(
+          g.subgroups.map((sg): ViewSub => {
+            const cur = isCurrent && current.some((c) => isCurrentSub(c, g, sg));
+            return {
+              key: sg.key,
+              kind: sg.kind,
+              name: sg.name,
+              detail: sg.kind === "worktree" && sg.branch && !sg.name.startsWith(sg.branch.slice(0, 24)) ? sg.branch : "",
+              path: tilde(sg.path),
+              deleted: !sg.exists && g.exists,
+              current: cur,
+              open: searching || flat || (subOpen[sg.key] ?? cur),
+              count: sg.sessions.length,
+              age: age(sg.updated_at),
+              rows: sg.sessions.map((s) => this.row(s, flat ? [subfolder(s), s.git_branch && s.git_branch !== "HEAD" ? s.git_branch : ""] : [subfolder(s)])),
+            };
+          }),
+        );
+        return {
+          key: g.repo_root,
+          name: g.name,
+          path: tilde(g.repo_root),
+          deleted: !g.exists,
+          current: isCurrent,
+          open: searching || !collapsed.has(g.repo_root),
+          count: g.count,
+          flat,
+          subs,
+        };
+      });
+      const archived = {
+        open: searching || (gs.get<boolean>(ARCHIVED_OPEN_KEY) ?? false),
+        rows: data.archived.map((s) => this.row(s, [groupNames.get(s.repo_root ?? "") ?? (s.repo_root ? tilde(s.repo_root).split("/").pop()! : ""), s.git_branch ?? ""])),
+      };
+      this.post({ type: "results", seq, query: query.trim(), groups, archived, sortable: !searching });
     } catch {
       if (!ac.signal.aborted) this.post({ type: "offline", seq });
     }
   }
 
-  // Current workspace first. A search keeps the daemon's relevance order after that.
-  private order(groups: Group[], current: Set<string>, searching: boolean): Group[] {
-    const pinned = groups.filter((g) => current.has(g.repo_root));
-    const rest = groups.filter((g) => !current.has(g.repo_root));
+  private row(s: Result, meta: string[]): ViewRow {
+    this.sessions.set(s.id, s);
+    const hits = s.hit_count ? [`${s.hit_count} ${s.hit_count === 1 ? "hit" : "hits"}`] : [];
+    return {
+      id: s.id,
+      title: s.title,
+      meta: [...meta, ...hits].filter(Boolean).join(" · "),
+      age: age(s.updated_at),
+      archived: s.archived,
+      hits: (s.hits ?? []).slice(0, 2).map((h) => ({ who: h.kind === "tool" ? "Tool" : (WHO[h.role] ?? h.role), snippet: h.snippet })),
+    };
+  }
+
+  // Current workspace first, folders that no longer exist last. A search keeps the daemon's
+  // relevance order in between.
+  private order(groups: Group[], current: Checkout[], searching: boolean): Group[] {
+    const isCur = (g: Group) => current.some((c) => c.repo_root === g.repo_root);
+    const pinned = groups.filter(isCur);
+    const rest = groups.filter((g) => !isCur(g));
     if (!searching) {
       const mode = this.sort;
       if (mode === "name") rest.sort((a, b) => a.name.localeCompare(b.name));
       else if (mode === "custom") {
-        const order = this.context.globalState.get<string[]>(ORDER_KEY) ?? [];
-        const rank = new Map(order.map((r, i) => [r, i]));
+        const rank = new Map((this.context.globalState.get<string[]>(ORDER_KEY) ?? []).map((r, i) => [r, i]));
         // Groups not placed yet (a new repo) go first, newest first, so they are seen.
         rest.sort((a, b) => (rank.get(a.repo_root) ?? -1) - (rank.get(b.repo_root) ?? -1));
       }
     }
-    return [...pinned, ...rest];
+    return [...pinned, ...rest.filter((g) => g.exists), ...rest.filter((g) => !g.exists)];
   }
+}
+
+function isCurrentSub(c: Checkout, g: Group, sg: Subgroup): boolean {
+  if (c.repo_root !== g.repo_root) return false;
+  if (sg.kind === "branch") return c.worktree === c.repo_root && sg.branch === c.branch;
+  return sg.path === c.worktree;
+}
+
+function orderSubs(subs: ViewSub[]): ViewSub[] {
+  return [...subs.filter((s) => s.current), ...subs.filter((s) => !s.current && !s.deleted), ...subs.filter((s) => !s.current && s.deleted)];
 }
 
 function html(nonce: string): string {
@@ -188,22 +250,28 @@ function html(nonce: string): string {
   .search svg { flex: none; opacity: .7; }
   input { flex: 1; min-width: 0; border: 0; outline: 0; padding: 2px 0; background: transparent; color: var(--vscode-input-foreground); font: inherit; }
   input::placeholder { color: var(--vscode-input-placeholderForeground); }
-  section { padding-bottom: 4px; }
+  section { padding-bottom: 2px; }
   section.drop-before { box-shadow: inset 0 2px 0 var(--vscode-focusBorder); }
   section.dragging { opacity: .4; }
-  .gh { display: flex; align-items: center; gap: 4px; padding: 4px 12px 4px 6px; cursor: pointer; user-select: none;
-    font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--vscode-sideBarSectionHeader-foreground, var(--vscode-foreground)); }
-  .gh:hover { background: var(--vscode-list-hoverBackground); }
+  .gh, .sh { display: flex; align-items: center; gap: 4px; cursor: pointer; user-select: none; }
+  .gh { padding: 4px 12px 4px 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
+    color: var(--vscode-sideBarSectionHeader-foreground, var(--vscode-foreground)); }
+  .sh { padding: 3px 12px 3px 18px; font-size: 12px; }
+  .gh:hover, .sh:hover { background: var(--vscode-list-hoverBackground); }
   .gh[draggable="true"] { cursor: grab; }
-  .chev { width: 16px; height: 16px; flex: none; transition: transform .1s; opacity: .8; }
-  section.collapsed .chev { transform: rotate(-90deg); }
-  .gname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chev { width: 16px; height: 16px; flex: none; opacity: .8; transition: transform .1s; }
+  .closed > .gh .chev, .sub.closed > .sh .chev { transform: rotate(-90deg); }
+  .ico { width: 14px; height: 14px; flex: none; opacity: .75; }
+  .name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .detail { min-width: 0; flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; color: var(--vscode-descriptionForeground); }
   .badge { flex: none; font-weight: 400; text-transform: none; letter-spacing: 0; font-size: 10px; padding: 0 5px; border-radius: 8px;
     background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
-  .count { margin-left: auto; flex: none; font-weight: 400; color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; }
-  section.collapsed ul, section.collapsed .more { display: none; }
+  .badge.gone { background: transparent; color: var(--vscode-descriptionForeground); border: 1px solid var(--vscode-widget-border, var(--vscode-descriptionForeground)); }
+  .deleted > .gh .name, .deleted > .sh .name { opacity: .6; text-decoration: line-through; text-decoration-thickness: 1px; }
+  .count { margin-left: auto; flex: none; font-weight: 400; color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; font-size: 11px; }
   ul { list-style: none; margin: 0; padding: 0; }
   li { padding: 5px 12px 5px 26px; cursor: pointer; border-left: 2px solid transparent; }
+  .sub li { padding-left: 40px; }
   li:hover { background: var(--vscode-list-hoverBackground); }
   li.sel { background: var(--vscode-list-inactiveSelectionBackground); border-left-color: var(--vscode-focusBorder); }
   .top { display: flex; align-items: baseline; gap: 8px; }
@@ -214,7 +282,9 @@ function html(nonce: string): string {
   .who { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--vscode-descriptionForeground); margin-right: 4px; }
   mark { background: var(--vscode-editor-findMatchHighlightBackground); color: inherit; border-radius: 2px; }
   .more { display: block; padding: 3px 12px 3px 28px; font-size: 11px; color: var(--vscode-textLink-foreground); cursor: pointer; background: none; border: 0; font-family: inherit; }
+  .sub .more { padding-left: 42px; }
   .more:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
+  .archived-sec { margin-top: 6px; border-top: 1px solid var(--vscode-sideBarSectionHeader-border, transparent); }
   .empty { padding: 16px 12px; color: var(--vscode-descriptionForeground); line-height: 1.5; }
   .empty button { margin-top: 10px; padding: 4px 10px; border: 0; border-radius: 2px; cursor: pointer; font: inherit;
     background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
@@ -229,16 +299,18 @@ function html(nonce: string): string {
   </div>
 </div>
 <div id="groups"></div>
+<div id="archived"></div>
 <div id="empty" class="empty" hidden></div>
 <script nonce="${nonce}">
   const PAGE = 8;
   const vscode = acquireVsCodeApi();
   const q = document.getElementById("q");
   const root = document.getElementById("groups");
+  const arch = document.getElementById("archived");
   const empty = document.getElementById("empty");
   const st = vscode.getState() || {};
   const expanded = new Set(st.expanded || []);
-  let seq = 0, latest = 0, groups = [], sel = null, timer, dragging = null, sortable = true;
+  let seq = 0, latest = 0, data = null, query = "", sel = null, timer, dragging = null;
 
   q.value = st.query || "";
   const save = () => vscode.setState({ query: q.value, expanded: [...expanded] });
@@ -246,78 +318,114 @@ function html(nonce: string): string {
   function send() { latest = ++seq; vscode.postMessage({ type: "query", seq: latest, query: q.value }); }
   function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
   function marks(s) { return esc(s.replace(/\\s+/g, " ")).replace(/«/g, "<mark>").replace(/»/g, "</mark>"); }
+  function ctx(o) { return ' data-vscode-context="' + esc(JSON.stringify({ ...o, preventDefaultContextMenuItems: true })) + '"'; }
   const CHEV = '<svg class="chev" viewBox="0 0 16 16" fill="currentColor"><path d="M4 6l4 4 4-4z"/></svg>';
+  const ICON = {
+    branch: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5.5" r="1.5"/><path d="M4.5 5v6M11.5 7c0 2.5-2 3-7 4"/></svg>',
+    worktree: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1.5 4.5v8h13v-7H7.5l-1.5-2h-4.5z"/></svg>',
+    folder: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1.5 4.5v8h13v-7H7.5l-1.5-2h-4.5z"/></svg>',
+  };
 
   function rowHtml(r) {
-    const ctx = esc(JSON.stringify({ webviewSection: "session", sessionId: r.id, preventDefaultContextMenuItems: true }));
-    return '<li role="option" data-id="' + esc(r.id) + '" data-vscode-context="' + ctx + '" title="' + esc(r.title) + '">' +
+    return '<li role="option" data-id="' + esc(r.id) + '"' + ctx({ webviewSection: "session", sessionId: r.id, archived: r.archived }) + ' title="' + esc(r.title) + '">' +
       '<div class="top"><span class="title">' + esc(r.title) + '</span><span class="age">' + esc(r.age) + '</span></div>' +
       (r.meta ? '<div class="meta">' + esc(r.meta) + '</div>' : "") +
       r.hits.map(h => '<div class="hit"><span class="who">' + esc(h.who) + '</span>' + marks(h.snippet) + '</div>').join("") +
     '</li>';
   }
 
-  function render(query) {
-    empty.hidden = groups.length > 0;
-    if (!groups.length) empty.textContent = query ? "No sessions match." : "No sessions yet.";
+  function paged(key, items, render, cls) {
+    const all = query || expanded.has(key);
+    const shown = all ? items : items.slice(0, PAGE);
+    const hidden = items.length - shown.length;
+    return shown.map(render).join("") +
+      (hidden > 0 ? '<button class="more" data-more="' + esc(key) + '">Show ' + hidden + ' more</button>' : "") +
+      (all && !query && items.length > PAGE ? '<button class="more" data-less="' + esc(key) + '">Show less</button>' : "");
+  }
+
+  function subHtml(g, s, gi, si) {
+    return '<div class="sub' + (s.open ? "" : " closed") + (s.deleted ? " deleted" : "") + '" data-gi="' + gi + '" data-si="' + si + '">' +
+      '<div class="sh" title="' + esc(s.path) + '"' + ctx({ webviewSection: "subgroup", subKey: s.key, deleted: s.deleted }) + '>' + CHEV + ICON[s.kind] +
+        '<span class="name">' + esc(s.name) + '</span>' +
+        (s.detail ? '<span class="detail">' + esc(s.detail) + '</span>' : "") +
+        (s.current ? '<span class="badge">current</span>' : "") +
+        (s.deleted ? '<span class="badge gone">folder deleted</span>' : "") +
+        '<span class="count">' + s.count + (s.age ? ' · ' + esc(s.age) : "") + '</span></div>' +
+      (s.open ? '<ul role="listbox">' + paged("s:" + s.key, s.rows, rowHtml) + '</ul>' : "") +
+    '</div>';
+  }
+
+  function render() {
+    const groups = data.groups;
+    empty.hidden = groups.length > 0 || data.archived.rows.length > 0;
+    if (!empty.hidden) empty.textContent = query ? "No sessions match." : "No sessions yet.";
     const scroller = document.scrollingElement || document.documentElement;
     const scroll = scroller.scrollTop;
     root.innerHTML = groups.map((g, gi) => {
-      const all = query || expanded.has(g.repo_root);
-      const rows = all ? g.rows : g.rows.slice(0, PAGE);
-      const hidden = g.rows.length - rows.length;
-      return '<section data-gi="' + gi + '" class="' + (g.collapsed ? "collapsed" : "") + '">' +
-        '<div class="gh" title="' + esc(g.path) + '"' + (sortable && !g.current ? ' draggable="true"' : "") + '>' + CHEV +
-          '<span class="gname">' + esc(g.name) + '</span>' + (g.current ? '<span class="badge">current</span>' : "") +
-          '<span class="count">' + g.rows.length + '</span></div>' +
-        '<ul role="listbox">' + rows.map(rowHtml).join("") + '</ul>' +
-        (hidden > 0 ? '<button class="more">Show ' + hidden + ' more</button>' : "") +
-        (all && !query && g.rows.length > PAGE ? '<button class="more less">Show less</button>' : "") +
+      const body = !g.open ? "" : g.flat
+        ? '<ul role="listbox">' + paged("g:" + g.key, g.subs[0].rows, rowHtml) + '</ul>'
+        : paged("g:" + g.key, g.subs, (s, si) => subHtml(g, s, gi, g.subs.indexOf(s)));
+      return '<section data-gi="' + gi + '" class="' + (g.open ? "" : "closed") + (g.deleted ? " deleted" : "") + '">' +
+        '<div class="gh" title="' + esc(g.path) + '"' + (data.sortable && !g.current ? ' draggable="true"' : "") +
+          ctx({ webviewSection: "group", groupKey: g.key, deleted: g.deleted }) + '>' + CHEV +
+          '<span class="name">' + esc(g.name) + '</span>' + (g.current ? '<span class="badge">current</span>' : "") +
+          (g.deleted ? '<span class="badge gone">folder deleted</span>' : "") +
+          '<span class="count">' + g.count + '</span></div>' + body +
       '</section>';
     }).join("");
+    const a = data.archived;
+    arch.innerHTML = !a.rows.length ? "" :
+      '<section class="archived-sec' + (a.open ? "" : " closed") + '" data-archived="1">' +
+        '<div class="gh">' + CHEV + '<span class="name">Archived</span><span class="count">' + a.rows.length + '</span></div>' +
+        (a.open ? '<ul role="listbox">' + paged("archived", a.rows, rowHtml) + '</ul>' : "") +
+      '</section>';
     scroller.scrollTop = scroll;
     highlight();
   }
 
-  function visibleRows() { return [...root.querySelectorAll("section:not(.collapsed) li")]; }
-  function highlight() {
-    for (const li of root.querySelectorAll("li")) li.classList.toggle("sel", li.dataset.id === sel);
-  }
+  function rows() { return [...document.querySelectorAll("li[data-id]")]; }
+  function highlight() { for (const li of rows()) li.classList.toggle("sel", li.dataset.id === sel); }
   function move(delta) {
-    const rows = visibleRows();
-    if (!rows.length) return;
-    const i = rows.findIndex(li => li.dataset.id === sel);
-    const next = rows[Math.max(0, Math.min(rows.length - 1, i < 0 ? 0 : i + delta))];
+    const rs = rows();
+    if (!rs.length) return;
+    const i = rs.findIndex(li => li.dataset.id === sel);
+    const next = rs[Math.max(0, Math.min(rs.length - 1, i < 0 ? 0 : i + delta))];
     sel = next.dataset.id; highlight(); next.scrollIntoView({ block: "nearest" });
   }
   function open(id) { if (id) vscode.postMessage({ type: "open", id }); }
+  function toggle(scope, key, open) { vscode.postMessage({ type: "toggle", scope, key, open }); }
 
   q.addEventListener("input", () => { save(); clearTimeout(timer); timer = setTimeout(send, 120); });
   q.addEventListener("keydown", e => {
     if (e.key === "ArrowDown") { e.preventDefault(); move(1); }
     else if (e.key === "ArrowUp") { e.preventDefault(); move(-1); }
-    else if (e.key === "Enter") { e.preventDefault(); open(sel || visibleRows()[0]?.dataset.id); }
+    else if (e.key === "Enter") { e.preventDefault(); open(sel || rows()[0]?.dataset.id); }
     else if (e.key === "Escape" && q.value) { e.preventDefault(); q.value = ""; save(); send(); }
   });
 
-  root.addEventListener("click", e => {
-    const sec = e.target.closest("section");
-    if (!sec) return;
-    const g = groups[+sec.dataset.gi];
-    if (e.target.closest(".gh")) {
-      g.collapsed = !g.collapsed;
-      sec.classList.toggle("collapsed", g.collapsed);
-      vscode.postMessage({ type: "toggle", repo_root: g.repo_root, collapsed: g.collapsed });
-    } else if (e.target.closest(".more")) {
-      if (e.target.classList.contains("less")) expanded.delete(g.repo_root); else expanded.add(g.repo_root);
-      save(); render(q.value.trim());
-    } else {
-      const li = e.target.closest("li");
-      if (li) { sel = li.dataset.id; highlight(); open(sel); }
+  document.body.addEventListener("click", e => {
+    const more = e.target.closest(".more");
+    if (more) {
+      if (more.dataset.more) expanded.add(more.dataset.more); else expanded.delete(more.dataset.less);
+      save(); render(); return;
     }
+    const li = e.target.closest("li[data-id]");
+    if (li) { sel = li.dataset.id; highlight(); open(sel); return; }
+    if (query) return;
+    const sh = e.target.closest(".sh");
+    if (sh) {
+      const s = data.groups[+sh.parentElement.dataset.gi].subs[+sh.parentElement.dataset.si];
+      s.open = !s.open; render(); toggle("sub", s.key, s.open); return;
+    }
+    const gh = e.target.closest(".gh");
+    if (!gh) return;
+    const sec = gh.parentElement;
+    if (sec.dataset.archived) { data.archived.open = !data.archived.open; render(); toggle("archived", "", data.archived.open); return; }
+    const g = data.groups[+sec.dataset.gi];
+    g.open = !g.open; render(); toggle("group", g.key, g.open);
   });
-  root.addEventListener("contextmenu", e => {
-    const li = e.target.closest("li");
+  document.body.addEventListener("contextmenu", e => {
+    const li = e.target.closest("li[data-id]");
     if (li) { sel = li.dataset.id; highlight(); }
   });
 
@@ -332,7 +440,7 @@ function html(nonce: string): string {
   root.addEventListener("dragover", e => {
     if (!dragging) return;
     const sec = e.target.closest("section");
-    if (!sec || groups[+sec.dataset.gi].current) return;
+    if (!sec || data.groups[+sec.dataset.gi].current) return;
     e.preventDefault();
     for (const s of root.querySelectorAll(".drop-before")) s.classList.remove("drop-before");
     if (sec !== dragging) sec.classList.add("drop-before");
@@ -341,11 +449,11 @@ function html(nonce: string): string {
     if (!dragging) return;
     e.preventDefault();
     const target = e.target.closest("section");
-    const from = +dragging.dataset.gi;
-    const order = groups.filter(g => !g.current).map(g => g.repo_root);
-    const moved = groups[from].repo_root;
+    const groups = data.groups;
+    const order = groups.filter(g => !g.current).map(g => g.key);
+    const moved = groups[+dragging.dataset.gi].key;
     order.splice(order.indexOf(moved), 1);
-    const to = target ? order.indexOf(groups[+target.dataset.gi].repo_root) : -1;
+    const to = target ? order.indexOf(groups[+target.dataset.gi].key) : -1;
     order.splice(to < 0 ? order.length : to, 0, moved);
     vscode.postMessage({ type: "reorder", order });
   });
@@ -359,9 +467,9 @@ function html(nonce: string): string {
     else if (m.type === "tick") { if (!q.value.trim() && !dragging) send(); }
     else if (m.type === "focus") q.focus();
     else if (m.seq !== latest) return;
-    else if (m.type === "results") { groups = m.groups; sortable = m.sortable; render(m.query); }
+    else if (m.type === "results") { data = m; query = m.query; render(); }
     else if (m.type === "offline") {
-      groups = []; root.innerHTML = "";
+      data = null; root.innerHTML = ""; arch.innerHTML = "";
       empty.hidden = false;
       empty.innerHTML = "The Tether daemon is not running.<br>Install the background service to keep it on." +
         '<br><button id="install">Install background service</button>';

@@ -60,10 +60,46 @@
         "category": "Tether",
         "icon": "$(refresh)"
       },
-      { "command": "tether.openSession", "title": "Open" },
-      { "command": "tether.openSessionInNewWindow", "title": "Open in new window" },
-      { "command": "tether.moveSession", "title": "Move to another folder…" },
-      { "command": "tether.copySessionId", "title": "Copy session id" }
+      {
+        "command": "tether.openSession",
+        "title": "Open"
+      },
+      {
+        "command": "tether.openSessionInNewWindow",
+        "title": "Open in new window"
+      },
+      {
+        "command": "tether.moveSession",
+        "title": "Move to another folder…"
+      },
+      {
+        "command": "tether.archiveSession",
+        "title": "Archive"
+      },
+      {
+        "command": "tether.unarchiveSession",
+        "title": "Unarchive"
+      },
+      {
+        "command": "tether.copySessionId",
+        "title": "Copy session id"
+      },
+      {
+        "command": "tether.trashSession",
+        "title": "Move to Trash…"
+      },
+      {
+        "command": "tether.archiveAll",
+        "title": "Archive all sessions"
+      },
+      {
+        "command": "tether.moveAll",
+        "title": "Move all sessions to…"
+      },
+      {
+        "command": "tether.trashAll",
+        "title": "Move all sessions to Trash…"
+      }
     ],
     "menus": {
       "view/title": [
@@ -86,30 +122,96 @@
       "webview/context": [
         {
           "command": "tether.openSession",
-          "when": "webviewId == 'tether.sessions' && webviewSection == 'session'",
-          "group": "1_open@1"
+          "group": "1_open@1",
+          "when": "webviewId == 'tether.sessions' && webviewSection == 'session'"
         },
         {
           "command": "tether.openSessionInNewWindow",
-          "when": "webviewId == 'tether.sessions' && webviewSection == 'session'",
-          "group": "1_open@2"
+          "group": "1_open@2",
+          "when": "webviewId == 'tether.sessions' && webviewSection == 'session'"
         },
         {
           "command": "tether.moveSession",
-          "when": "webviewId == 'tether.sessions' && webviewSection == 'session'",
-          "group": "2_edit@1"
+          "group": "2_edit@1",
+          "when": "webviewId == 'tether.sessions' && webviewSection == 'session'"
+        },
+        {
+          "command": "tether.archiveSession",
+          "group": "2_edit@2",
+          "when": "webviewId == 'tether.sessions' && webviewSection == 'session' && !archived"
+        },
+        {
+          "command": "tether.unarchiveSession",
+          "group": "2_edit@2",
+          "when": "webviewId == 'tether.sessions' && webviewSection == 'session' && archived"
         },
         {
           "command": "tether.copySessionId",
-          "when": "webviewId == 'tether.sessions' && webviewSection == 'session'",
-          "group": "3_copy@1"
+          "group": "3_copy@1",
+          "when": "webviewId == 'tether.sessions' && webviewSection == 'session'"
+        },
+        {
+          "command": "tether.trashSession",
+          "group": "9_trash@1",
+          "when": "webviewId == 'tether.sessions' && webviewSection == 'session'"
+        },
+        {
+          "command": "tether.archiveAll",
+          "group": "1_edit@1",
+          "when": "webviewId == 'tether.sessions' && webviewSection =~ /^(group|subgroup)$/"
+        },
+        {
+          "command": "tether.moveAll",
+          "group": "1_edit@2",
+          "when": "webviewId == 'tether.sessions' && webviewSection =~ /^(group|subgroup)$/"
+        },
+        {
+          "command": "tether.trashAll",
+          "group": "9_trash@1",
+          "when": "webviewId == 'tether.sessions' && webviewSection =~ /^(group|subgroup)$/"
         }
       ],
       "commandPalette": [
-        { "command": "tether.openSession", "when": "false" },
-        { "command": "tether.openSessionInNewWindow", "when": "false" },
-        { "command": "tether.moveSession", "when": "false" },
-        { "command": "tether.copySessionId", "when": "false" }
+        {
+          "command": "tether.openSession",
+          "when": "false"
+        },
+        {
+          "command": "tether.openSessionInNewWindow",
+          "when": "false"
+        },
+        {
+          "command": "tether.moveSession",
+          "when": "false"
+        },
+        {
+          "command": "tether.archiveSession",
+          "when": "false"
+        },
+        {
+          "command": "tether.unarchiveSession",
+          "when": "false"
+        },
+        {
+          "command": "tether.copySessionId",
+          "when": "false"
+        },
+        {
+          "command": "tether.trashSession",
+          "when": "false"
+        },
+        {
+          "command": "tether.archiveAll",
+          "when": "false"
+        },
+        {
+          "command": "tether.moveAll",
+          "when": "false"
+        },
+        {
+          "command": "tether.trashAll",
+          "when": "false"
+        }
       ]
     },
     "configuration": {

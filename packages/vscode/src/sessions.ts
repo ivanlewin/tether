@@ -15,8 +15,19 @@ export type Session = {
   updated_at: string | null;
 };
 export type Hit = { role: string; kind: string; snippet: string };
-export type Result = Session & { hit_count?: number; hits?: Hit[] };
-export type Group = { repo_root: string; name: string; updated_at: string | null; sessions: Result[] };
+export type Result = Session & { worktree: string | null; archived: boolean; hit_count?: number; hits?: Hit[] };
+export type Subgroup = {
+  key: string;
+  kind: "branch" | "worktree" | "folder";
+  name: string;
+  path: string;
+  branch: string | null;
+  exists: boolean;
+  updated_at: string | null;
+  sessions: Result[];
+};
+export type Group = { repo_root: string; name: string; exists: boolean; updated_at: string | null; count: number; subgroups: Subgroup[] };
+export type Checkout = { repo_root: string; worktree: string; branch: string | null };
 type Pending = { session_id: string; cwd: string; at: number };
 
 export class DaemonError extends Error {
@@ -38,21 +49,34 @@ async function call<T>(path: string, init?: RequestInit & { signal?: AbortSignal
   return body as T;
 }
 
-export async function fetchGroups(query: string, signal?: AbortSignal): Promise<Group[]> {
+export async function fetchGroups(query: string, signal?: AbortSignal): Promise<{ groups: Group[]; archived: Result[] }> {
   const q = query.trim();
-  return (await call<{ groups: Group[] }>(`/groups${q ? "?q=" + encodeURIComponent(q) : ""}`, { signal })).groups;
+  return call(`/groups${q ? "?q=" + encodeURIComponent(q) : ""}`, { signal });
 }
 
-export async function resolveRepo(cwd: string): Promise<string> {
-  return (await call<{ repo_root: string }>(`/resolve?cwd=${encodeURIComponent(cwd)}`)).repo_root;
+export async function resolveCheckout(cwd: string): Promise<Checkout> {
+  return call(`/resolve?cwd=${encodeURIComponent(cwd)}`);
 }
 
-export async function moveSessionTo(id: string, cwd: string) {
-  return call<{ from: string; to: string }>(`/sessions/${id}/move`, {
+// The daemon only accepts writes that carry this header (a web page cannot add it).
+function post<T>(path: string, body: unknown): Promise<T> {
+  return call<T>(path, {
     method: "POST",
     headers: { "content-type": "application/json", "x-tether": "1" },
-    body: JSON.stringify({ cwd }),
+    body: JSON.stringify(body),
   });
+}
+
+export function moveSessionTo(id: string, cwd: string) {
+  return post<{ from: string; to: string }>(`/sessions/${id}/move`, { cwd });
+}
+
+export function trashSession(id: string) {
+  return post<{ trashed_to: string }>(`/sessions/${id}/trash`, {});
+}
+
+export function setArchived(ids: string[], archived: boolean) {
+  return post<{ count: number }>("/archive", { ids, archived });
 }
 
 export function workspaceContains(cwd: string): boolean {
@@ -102,15 +126,10 @@ export function tilde(p: string): string {
   return home && (p === home || p.startsWith(home + "/")) ? "~" + p.slice(home.length) : p;
 }
 
-// What tells sessions in one group apart: the worktree or subfolder, and the branch.
-export function where(s: Session): string {
-  const parts: string[] = [];
-  if (s.cwd && s.repo_root && s.cwd !== s.repo_root) {
-    parts.push(s.cwd.startsWith(s.repo_root + "/") ? s.cwd.slice(s.repo_root.length + 1) : (s.cwd.split("/").pop() ?? s.cwd));
-  }
-  const branchShownByFolder = parts[0] !== undefined && s.git_branch !== null && parts[0].startsWith(s.git_branch.slice(0, 30));
-  if (s.git_branch && s.git_branch !== "HEAD" && !branchShownByFolder) parts.push(s.git_branch);
-  return parts.join(" · ");
+// A subfolder of its checkout, when the session ran in one (apps/api, packages/chat).
+export function subfolder(s: Result): string {
+  const top = s.worktree ?? s.repo_root;
+  return s.cwd && top && s.cwd.startsWith(top + "/") ? s.cwd.slice(top.length + 1) : "";
 }
 
 export function age(ts: string | null): string {
