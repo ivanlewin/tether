@@ -34,6 +34,27 @@ control sessions remotely, and talk to them by voice.
 - The official extension opens any session by id: command `claude-vscode.editor.open(session_id,
   prompt?)` or URI `vscode://anthropic.claude-code/open?session=<id>&prompt=<text>`.
 - Node 24's built-in `node:sqlite` has FTS5, so the daemon needs no native module.
+- The project folder slug is the session's **first** `cwd` with every non-alphanumeric character
+  replaced by `-`. A session that `cd`s keeps its first folder; that is what `sessions.cwd` holds.
+- Each live Claude Code process writes `~/.claude/sessions/<pid>.json`: `sessionId`, `cwd`,
+  `status` (`idle`/`busy`), `kind`, `entrypoint`, and `messagingSocketPath` (the peer socket that
+  sessions use to message each other). Tether reads it to refuse moving a running session; phase 2
+  can use the socket to reach a live VS Code session instead of resuming it.
+- Codex writes `rate_limits` (5 h and weekly `used_percent`, `resets_at`) into its rollout JSONL.
+  Claude Code keeps no usage figures on disk; the panel's numbers come from the API.
+
+## Grouping
+
+Sessions group by repository: `git rev-parse --git-common-dir` folds worktrees and subfolders into
+their repo. A deleted worktree cannot ask git, so `repo.ts` guesses from a branch that only one
+known repo has, then from the worktree's parent folder name (`…/<repo>/<worktree>`). Each folder is
+resolved once into `dirs`, with `how` recording which rule decided.
+
+## Moving a session
+
+`POST /sessions/:id/move {cwd}` (header `x-tether: 1`) refuses a running session, writes the JSONL
+under the target's slug with only the `"cwd"` fields rewritten (byte-for-byte otherwise), moves the
+`<id>/` sidecar folder (subagents, tool results), and removes the original.
 
 ## Phase 1 (this phase)
 

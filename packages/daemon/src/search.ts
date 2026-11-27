@@ -6,6 +6,7 @@ export type SessionSummary = {
   agent: string;
   title: string;
   cwd: string | null;
+  repo_root: string | null;
   git_branch: string | null;
   entrypoint: string | null;
   started_at: string | null;
@@ -30,7 +31,7 @@ export function toFtsQuery(input: string): string | null {
 }
 
 const SESSION_COLUMNS = `s.id, s.agent, coalesce(s.custom_title, s.ai_title, s.first_prompt, s.id) as title,
-  s.cwd, s.git_branch, s.entrypoint, s.started_at, s.updated_at, s.message_count`;
+  s.cwd, s.repo_root, s.git_branch, s.entrypoint, s.started_at, s.updated_at, s.message_count`;
 
 export function search(db: DatabaseSync, input: string, opts: SearchOptions = {}): SearchResult[] {
   const q = toFtsQuery(input);
@@ -68,6 +69,45 @@ export function search(db: DatabaseSync, input: string, opts: SearchOptions = {}
     if (out.length >= limit) break;
   }
   return out;
+}
+
+export type Group = {
+  repo_root: string;
+  name: string;
+  updated_at: string | null;
+  sessions: (SessionSummary | SearchResult)[];
+};
+
+// Sessions grouped by repository. Without a query: every session, newest first, groups by
+// latest activity. With a query: the matches, groups by their best hit.
+export function groups(db: DatabaseSync, q?: string): Group[] {
+  const list: (SessionSummary | SearchResult)[] = q?.trim()
+    ? search(db, q, { limit: 500 })
+    : (db.prepare(`select ${SESSION_COLUMNS} from sessions s where s.message_count > 0 order by s.updated_at desc`).all() as SessionSummary[]);
+  const byRepo = new Map<string, Group>();
+  for (const s of list) {
+    const key = s.repo_root ?? s.cwd ?? "?";
+    let g = byRepo.get(key);
+    if (!g) byRepo.set(key, (g = { repo_root: key, name: "", updated_at: s.updated_at, sessions: [] }));
+    g.sessions.push(s);
+    if ((s.updated_at ?? "") > (g.updated_at ?? "")) g.updated_at = s.updated_at;
+  }
+  const out = [...byRepo.values()];
+  nameGroups(out);
+  return out;
+}
+
+// The folder name, or parent/name where two groups would share one.
+function nameGroups(gs: Group[]) {
+  const home = process.env.HOME ?? "";
+  const base = (p: string) => p.split("/").filter(Boolean).pop() ?? p;
+  const counts = new Map<string, number>();
+  for (const g of gs) counts.set(base(g.repo_root), (counts.get(base(g.repo_root)) ?? 0) + 1);
+  for (const g of gs) {
+    if (g.repo_root === home) g.name = "~";
+    else if (counts.get(base(g.repo_root))! > 1) g.name = g.repo_root.split("/").slice(-2).join("/");
+    else g.name = base(g.repo_root);
+  }
 }
 
 export function listSessions(db: DatabaseSync, opts: { limit?: number; before?: string } = {}): SessionSummary[] {

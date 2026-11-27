@@ -7,7 +7,7 @@ import { join, dirname } from "node:path";
 export const DEFAULT_DB_PATH = join(homedir(), ".tether", "index.db");
 
 // Bump when the schema or the parse rules change: the index is rebuilt from the JSONL files.
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 export function openDb(path = DEFAULT_DB_PATH): DatabaseSync {
   mkdirSync(dirname(path), { recursive: true });
@@ -20,6 +20,7 @@ export function openDb(path = DEFAULT_DB_PATH): DatabaseSync {
       drop table if exists messages;
       drop table if exists sessions;
       drop table if exists files;
+      drop table if exists dirs;
     `);
     createSchema(db);
     db.exec(`pragma user_version = ${SCHEMA_VERSION}`);
@@ -37,11 +38,20 @@ function createSchema(db: DatabaseSync) {
       offset integer not null
     );
 
+    -- The repository a session folder belongs to, resolved once (see repo.ts).
+    create table dirs (
+      cwd text primary key,
+      repo_root text not null,
+      how text not null
+    );
+
     create table sessions (
       id text primary key,
       agent text not null,
       path text not null,
+      -- The folder the session started in: Claude Code files the session under it.
       cwd text,
+      repo_root text,
       git_branch text,
       entrypoint text,
       ai_title text,

@@ -4,8 +4,11 @@ import { openSync, readSync, closeSync, statSync, readdirSync, existsSync } from
 import { homedir } from "node:os";
 import { join, basename } from "node:path";
 import { parseLine } from "./parse.ts";
+import { resolveRepos } from "./repo.ts";
 
-export const CLAUDE_PROJECTS = join(homedir(), ".claude", "projects");
+// TETHER_CLAUDE_HOME points tests at a copy instead of the real ~/.claude.
+export const CLAUDE_HOME = process.env.TETHER_CLAUDE_HOME ?? join(homedir(), ".claude");
+export const CLAUDE_PROJECTS = join(CLAUDE_HOME, "projects");
 
 const CHUNK = 4 * 1024 * 1024;
 const NEWLINE = 0x0a;
@@ -42,6 +45,7 @@ export function indexAll(db: DatabaseSync, root = CLAUDE_PROJECTS): IndexStats {
     }
   }
   pruneMissing(db, new Set(files));
+  resolveRepos(db);
   return { files_seen: files.length, files_indexed, messages_added, ms: Math.round(performance.now() - t0) };
 }
 
@@ -130,7 +134,7 @@ function sessionUpdater(db: DatabaseSync, id: string) {
     meta: (m: { ts: string | null; cwd: string | null; git_branch: string | null; entrypoint: string | null }, prompt: string | null, count: number) => {
       db.prepare(
         `update sessions set
-           cwd = coalesce(?, cwd),
+           cwd = coalesce(cwd, ?),
            git_branch = coalesce(?, git_branch),
            entrypoint = coalesce(entrypoint, ?),
            first_prompt = coalesce(first_prompt, ?),

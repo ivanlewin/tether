@@ -1,16 +1,21 @@
 // Local HTTP API and file watcher. Binds 127.0.0.1 only until phase 2 adds auth.
 import type { DatabaseSync } from "node:sqlite";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage } from "node:http";
 import { watch } from "node:fs";
 import { join } from "node:path";
 import { indexAll, indexFile, CLAUDE_PROJECTS } from "./indexer.ts";
-import { search, listSessions, sessionMessages } from "./search.ts";
+import { search, listSessions, sessionMessages, groups } from "./search.ts";
+import { resolveRepos, resolvePath } from "./repo.ts";
+import { moveSession, MoveError } from "./move.ts";
 
 export const DEFAULT_PORT = 7433;
 
 const DEBOUNCE_MS = 400;
 // FSEvents can drop events; a periodic pass catches what the watcher missed.
 const RESCAN_MS = 5 * 60 * 1000;
+// Browsers cannot send a custom header cross-origin without a CORS preflight, which this server
+// never answers, so a web page cannot make the daemon write.
+const WRITE_HEADER = "x-tether";
 
 export function startWatcher(db: DatabaseSync, root = CLAUDE_PROJECTS, onChange?: (session_id: string) => void) {
   const pending = new Map<string, NodeJS.Timeout>();
@@ -24,6 +29,7 @@ export function startWatcher(db: DatabaseSync, root = CLAUDE_PROJECTS, onChange?
         pending.delete(path);
         try {
           const added = indexFile(db, path);
+          if (added !== null) resolveRepos(db);
           if (added) onChange?.(rel.split("/").pop()!.replace(/\.jsonl$/, ""));
         } catch (e) {
           console.error(`index failed: ${path}`, e);
@@ -38,15 +44,40 @@ export function startWatcher(db: DatabaseSync, root = CLAUDE_PROJECTS, onChange?
   };
 }
 
+async function readJson(req: IncomingMessage): Promise<any> {
+  let body = "";
+  for await (const chunk of req) body += chunk;
+  return body ? JSON.parse(body) : {};
+}
+
 export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const send = (status: number, body: unknown) => {
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(body));
     };
     try {
+      const move = url.pathname.match(/^\/sessions\/([0-9a-f-]{36})\/move$/);
+      if (req.method === "POST" && move) {
+        if (req.headers[WRITE_HEADER] !== "1") return send(403, { error: "forbidden" });
+        const { cwd } = await readJson(req);
+        if (typeof cwd !== "string") return send(400, { error: "bad_request", message: "cwd is required." });
+        try {
+          return send(200, await moveSession(db, move[1], cwd));
+        } catch (e) {
+          if (e instanceof MoveError) return send(409, { error: e.code, message: e.message });
+          throw e;
+        }
+      }
       if (req.method !== "GET") return send(405, { error: "method_not_allowed" });
+      if (url.pathname === "/groups") {
+        return send(200, { groups: groups(db, url.searchParams.get("q") ?? undefined) });
+      }
+      if (url.pathname === "/resolve") {
+        const cwd = url.searchParams.get("cwd");
+        return cwd ? send(200, { repo_root: resolvePath(cwd) }) : send(400, { error: "bad_request" });
+      }
       if (url.pathname === "/search") {
         const q = url.searchParams.get("q") ?? "";
         return send(200, {
