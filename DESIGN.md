@@ -46,9 +46,23 @@ control sessions remotely, and talk to them by voice.
 ## Grouping
 
 Sessions group by repository: `git rev-parse --git-common-dir` folds worktrees and subfolders into
-their repo. A deleted worktree cannot ask git, so `repo.ts` guesses from a branch that only one
-known repo has, then from the worktree's parent folder name (`…/<repo>/<worktree>`). Each folder is
-resolved once into `dirs`, with `how` recording which rule decided.
+their repo. Inside a repo, sessions subgroup by checkout (`--show-toplevel`): the main checkout
+splits by branch, each worktree is one subgroup. A repo with one subgroup shows flat.
+
+A deleted folder cannot ask git, so `repo.ts` guesses, in order: inside a known repo's folder; a
+branch only one known repo has; next to a repo named like its parent folder (`…/<repo>/<worktree>`)
+**and** on a feature branch. Otherwise it is its own repo: a deleted clone on `main` must not merge
+into a sibling. Each folder is resolved once into `dirs`; `how` records which rule decided.
+
+Groups and subgroups whose folder no longer exists are marked "folder deleted" and sorted last; their
+menu archives, moves or trashes all their sessions. Trash moves the files into `~/.Trash`.
+
+## Archive
+
+Archived = archived in Tether, or in the Claude Code extension (`hiddenSessionIds` in its VS Code
+globalState, read from `state.vscdb`) and not unarchived in Tether since. Tether never writes
+Claude's list, so Claude's panel does not see Tether's archive. Tether's own state is the `archive`
+table, kept across index rebuilds.
 
 ## Usage
 

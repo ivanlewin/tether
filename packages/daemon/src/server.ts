@@ -4,9 +4,11 @@ import { createServer, type IncomingMessage } from "node:http";
 import { watch } from "node:fs";
 import { join } from "node:path";
 import { indexAll, indexFile, CLAUDE_PROJECTS } from "./indexer.ts";
-import { search, listSessions, sessionMessages, groups } from "./search.ts";
+import { search, listSessions, sessionMessages } from "./search.ts";
+import { groups } from "./groups.ts";
 import { resolveRepos, resolvePath } from "./repo.ts";
-import { moveSession, MoveError } from "./move.ts";
+import { moveSession, trashSession, MoveError } from "./move.ts";
+import { setArchived } from "./archive.ts";
 import { getUsage } from "./usage.ts";
 
 export const DEFAULT_PORT = 7433;
@@ -59,28 +61,38 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
       res.end(JSON.stringify(body));
     };
     try {
-      const move = url.pathname.match(/^\/sessions\/([0-9a-f-]{36})\/move$/);
-      if (req.method === "POST" && move) {
+      if (req.method === "POST") {
         if (req.headers[WRITE_HEADER] !== "1") return send(403, { error: "forbidden" });
-        const { cwd } = await readJson(req);
-        if (typeof cwd !== "string") return send(400, { error: "bad_request", message: "cwd is required." });
+        const body = await readJson(req);
+        const action = url.pathname.match(/^\/sessions\/([0-9a-f-]{36})\/(move|trash)$/);
         try {
-          return send(200, await moveSession(db, move[1], cwd));
+          if (action?.[2] === "move") {
+            if (typeof body.cwd !== "string") return send(400, { error: "bad_request", message: "cwd is required." });
+            return send(200, await moveSession(db, action[1], body.cwd));
+          }
+          if (action?.[2] === "trash") return send(200, trashSession(db, action[1]));
         } catch (e) {
           if (e instanceof MoveError) return send(409, { error: e.code, message: e.message });
           throw e;
         }
+        if (url.pathname === "/archive") {
+          const ids = Array.isArray(body.ids) ? body.ids.filter((x: unknown) => typeof x === "string") : [];
+          if (!ids.length || typeof body.archived !== "boolean") return send(400, { error: "bad_request" });
+          setArchived(db, ids, body.archived);
+          return send(200, { ok: true, count: ids.length });
+        }
+        return send(404, { error: "not_found" });
       }
       if (req.method !== "GET") return send(405, { error: "method_not_allowed" });
       if (url.pathname === "/usage") {
         return send(200, { providers: await getUsage(url.searchParams.get("refresh") === "1") });
       }
       if (url.pathname === "/groups") {
-        return send(200, { groups: groups(db, url.searchParams.get("q") ?? undefined) });
+        return send(200, groups(db, url.searchParams.get("q") ?? undefined));
       }
       if (url.pathname === "/resolve") {
         const cwd = url.searchParams.get("cwd");
-        return cwd ? send(200, { repo_root: resolvePath(cwd) }) : send(400, { error: "bad_request" });
+        return cwd ? send(200, resolvePath(cwd)) : send(400, { error: "bad_request" });
       }
       if (url.pathname === "/search") {
         const q = url.searchParams.get("q") ?? "";

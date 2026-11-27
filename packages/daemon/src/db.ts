@@ -3,11 +3,12 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
+import { ensureArchiveTable } from "./archive.ts";
 
 export const DEFAULT_DB_PATH = join(homedir(), ".tether", "index.db");
 
 // Bump when the schema or the parse rules change: the index is rebuilt from the JSONL files.
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 export function openDb(path = DEFAULT_DB_PATH): DatabaseSync {
   mkdirSync(dirname(path), { recursive: true });
@@ -25,6 +26,7 @@ export function openDb(path = DEFAULT_DB_PATH): DatabaseSync {
     createSchema(db);
     db.exec(`pragma user_version = ${SCHEMA_VERSION}`);
   }
+  ensureArchiveTable(db);
   return db;
 }
 
@@ -42,6 +44,8 @@ function createSchema(db: DatabaseSync) {
     create table dirs (
       cwd text primary key,
       repo_root text not null,
+      -- The checkout the folder is in: the main checkout or a worktree (git --show-toplevel).
+      worktree text not null,
       how text not null
     );
 
@@ -52,6 +56,7 @@ function createSchema(db: DatabaseSync) {
       -- The folder the session started in: Claude Code files the session under it.
       cwd text,
       repo_root text,
+      worktree text,
       git_branch text,
       entrypoint text,
       ai_title text,

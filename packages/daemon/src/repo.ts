@@ -1,5 +1,5 @@
-// Maps a session folder to the repository it belongs to, so worktrees and subfolders group
-// under their repo. A deleted worktree can no longer ask git, so it falls back to guesses.
+// Maps a session folder to its repository and checkout, so worktrees and subfolders group under
+// their repo. A deleted worktree can no longer ask git, so it falls back to guesses.
 import type { DatabaseSync } from "node:sqlite";
 import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -16,17 +16,24 @@ function git(cwd: string, ...args: string[]): string | null {
   }
 }
 
-// The main worktree's folder, for any folder inside a repo or one of its worktrees.
-export function gitRoot(cwd: string): string | null {
-  const common = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
-  return common ? common.replace(/\/\.git\/?$/, "") : null;
+export type Checkout = { repo_root: string; worktree: string };
+
+// repo_root: the main checkout's folder. worktree: the checkout this folder is in, which is
+// repo_root itself for the main checkout.
+export function gitCheckout(cwd: string): Checkout | null {
+  const out = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel");
+  if (!out) return null;
+  const [common, top] = out.split("\n");
+  return { repo_root: common.replace(/\/\.git\/?$/, ""), worktree: top || cwd };
 }
 
-export function resolvePath(cwd: string): string {
-  return (existsSync(cwd) && gitRoot(cwd)) || cwd;
+export function resolvePath(cwd: string): Checkout & { branch: string | null } {
+  const c = existsSync(cwd) ? gitCheckout(cwd) : null;
+  if (!c) return { repo_root: cwd, worktree: cwd, branch: null };
+  return { ...c, branch: git(cwd, "branch", "--show-current") || null };
 }
 
-// Resolves the folders not seen before, then stamps repo_root on their sessions.
+// Resolves the folders not seen before, then stamps repo_root and worktree on their sessions.
 export function resolveRepos(db: DatabaseSync): number {
   const pending = db
     .prepare(
@@ -38,7 +45,7 @@ export function resolveRepos(db: DatabaseSync): number {
     .all() as { cwd: string; branches: string | null }[];
   if (pending.length === 0) return 0;
 
-  const save = db.prepare("insert or replace into dirs(cwd, repo_root, how) values (?, ?, ?)");
+  const save = db.prepare("insert or replace into dirs(cwd, repo_root, worktree, how) values (?, ?, ?, ?)");
   const known = new Set(
     (db.prepare("select distinct repo_root from dirs where how = 'git'").all() as { repo_root: string }[]).map((r) => r.repo_root),
   );
@@ -48,9 +55,9 @@ export function resolveRepos(db: DatabaseSync): number {
       gone.push(p);
       continue;
     }
-    const root = gitRoot(p.cwd);
-    save.run(p.cwd, root ?? p.cwd, root ? "git" : "folder");
-    if (root) known.add(root);
+    const c = gitCheckout(p.cwd);
+    save.run(p.cwd, c?.repo_root ?? p.cwd, c?.worktree ?? p.cwd, c ? "git" : "folder");
+    if (c) known.add(c.repo_root);
   }
 
   const refs = new Map<string, Set<string>>();
@@ -68,23 +75,32 @@ export function resolveRepos(db: DatabaseSync): number {
     return s;
   };
 
+  // A deleted folder is taken to be its own worktree: that is what deleted folders usually are.
   for (const p of gone) {
+    const inside = [...known].filter((repo) => p.cwd.startsWith(repo + "/"));
+    if (inside.length) {
+      save.run(p.cwd, inside.sort((a, b) => b.length - a.length)[0], p.cwd, "inside");
+      continue;
+    }
     const branches = (p.branches ?? "").split(",").filter((b) => b && !COMMON_BRANCHES.has(b));
     const byBranch = [...known].filter((repo) => branches.some((b) => refsOf(repo).has(b)));
     if (byBranch.length === 1) {
-      save.run(p.cwd, byBranch[0], "branch");
+      save.run(p.cwd, byBranch[0], p.cwd, "branch");
       continue;
     }
     // Worktree managers keep worktrees in a folder named after the repo (…/<repo>/<worktree>).
-    const byParent = [...known].filter((repo) => basename(repo) === basename(dirname(p.cwd)));
+    // Only a feature branch says "worktree": a deleted clone on main is a repo of its own.
+    const byParent = branches.length ? [...known].filter((repo) => basename(repo) === basename(dirname(p.cwd))) : [];
     if (byParent.length === 1) {
-      save.run(p.cwd, byParent[0], "parent");
+      save.run(p.cwd, byParent[0], p.cwd, "parent");
       continue;
     }
-    save.run(p.cwd, p.cwd, "gone");
+    save.run(p.cwd, p.cwd, p.cwd, "gone");
   }
 
-  db.exec(`update sessions set repo_root = (select repo_root from dirs where dirs.cwd = sessions.cwd)
-            where cwd is not null and repo_root is not (select repo_root from dirs where dirs.cwd = sessions.cwd)`);
+  db.exec(`update sessions set
+             repo_root = (select repo_root from dirs where dirs.cwd = sessions.cwd),
+             worktree = (select worktree from dirs where dirs.cwd = sessions.cwd)
+           where cwd is not null`);
   return pending.length;
 }

@@ -4,11 +4,13 @@ import type { DatabaseSync } from "node:sqlite";
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
+import { homedir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { CLAUDE_HOME, CLAUDE_PROJECTS, indexFile } from "./indexer.ts";
 import { resolveRepos } from "./repo.ts";
 
 const RUNNING_DIR = join(CLAUDE_HOME, "sessions");
+const TRASH = process.env.TETHER_TRASH ?? join(homedir(), ".Trash");
 
 export class MoveError extends Error {
   code: string;
@@ -88,4 +90,29 @@ export async function moveSession(db: DatabaseSync, session_id: string, target: 
   indexFile(db, dst);
   resolveRepos(db);
   return { session_id, from, to, path: dst, rewritten };
+}
+
+// Puts a session's files in the macOS Trash (one folder per session), so a mistake can be undone
+// from Finder. Claude Code then no longer lists the session.
+export function trashSession(db: DatabaseSync, session_id: string) {
+  const row = db.prepare("select path, coalesce(custom_title, ai_title, first_prompt) as title from sessions where id = ?").get(session_id) as
+    | { path: string; title: string | null }
+    | undefined;
+  if (!row) throw new MoveError("not_found", "No session with this id.");
+  const pid = runningPid(session_id);
+  if (pid) throw new MoveError("session_running", `The session is still open (process ${pid}). Close it, then delete it.`);
+  const label = (row.title ?? "session").replace(/[^\p{L}\p{N} _.-]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60) || "session";
+  let dest = join(TRASH, `Tether - ${label} - ${session_id.slice(0, 8)}`);
+  for (let i = 2; existsSync(dest); i++) dest = join(TRASH, `Tether - ${label} - ${session_id.slice(0, 8)} ${i}`);
+  mkdirSync(dest, { recursive: true });
+  renameSync(row.path, join(dest, `${session_id}.jsonl`));
+  const sidecar = join(dirname(row.path), session_id);
+  if (existsSync(sidecar)) renameSync(sidecar, join(dest, session_id));
+
+  db.exec("begin");
+  db.prepare("delete from files where path = ?").run(row.path);
+  db.prepare("delete from messages where session_id = ?").run(session_id);
+  db.prepare("delete from sessions where id = ?").run(session_id);
+  db.exec("commit");
+  return { session_id, trashed_to: dest };
 }
