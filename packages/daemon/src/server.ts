@@ -10,7 +10,8 @@ import { resolveRepos, resolvePath } from "./repo.ts";
 import { moveSession, renameSession, trashSession, MoveError } from "./move.ts";
 import { setArchived } from "./archive.ts";
 import { getUsage } from "./usage.ts";
-import { mintClientSecret, runTool, VoiceError } from "./voice.ts";
+import { Talk, getTalk, targets } from "./talk.ts";
+import { LiveError } from "./gptlive.ts";
 
 const VOICE_PAGE = new URL("../voice/index.html", import.meta.url);
 
@@ -86,31 +87,24 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
           if (e instanceof MoveError) return send(409, { error: e.code, message: e.message });
           throw e;
         }
-        if (url.pathname === "/voice/session") {
+        if (url.pathname === "/talk") {
+          if (typeof body.sdp !== "string" || typeof body.cwd !== "string") return send(400, { error: "bad_request", message: "sdp and cwd are required." });
           try {
-            return send(200, await mintClientSecret());
+            const talk = new Talk({ cwd: body.cwd, resume: typeof body.resume === "string" ? body.resume : undefined, title: body.title });
+            return send(200, await talk.start(body.sdp));
           } catch (e) {
-            if (e instanceof VoiceError) return send(e.code === "no_key" ? 409 : 502, { error: e.code, message: e.message });
-            throw e;
+            const code = e instanceof LiveError ? e.code : "talk_failed";
+            return send(code === "no_key" ? 409 : 502, { error: code, message: e instanceof Error ? e.message : String(e) });
           }
         }
-        if (url.pathname === "/voice/tool") {
-          if (typeof body.name !== "string") return send(400, { error: "bad_request" });
-          let args: unknown = body.arguments;
-          if (typeof args === "string") {
-            try {
-              args = JSON.parse(args || "{}");
-            } catch {
-              return send(200, { error: "The arguments are not valid JSON." });
-            }
-          }
-          try {
-            return send(200, runTool(db, body.name, args));
-          } catch (e) {
-            // The model reads this and can recover, so it is a result, not an HTTP error.
-            if (e instanceof VoiceError) return send(200, { error: e.message });
-            throw e;
-          }
+        const t = url.pathname.match(/^\/talk\/([0-9a-f-]{36})\/(answer|interrupt|close)$/);
+        if (t) {
+          const talk = getTalk(t[1]);
+          if (!talk) return send(404, { error: "not_found" });
+          if (t[2] === "answer") return send(200, { ok: talk.answer(String(body.ask_id), body.allow === true) });
+          if (t[2] === "interrupt") await talk.interrupt();
+          else talk.end("The person ended the conversation.");
+          return send(200, { ok: true });
         }
         if (url.pathname === "/archive") {
           const ids = Array.isArray(body.ids) ? body.ids.filter((x: unknown) => typeof x === "string") : [];
@@ -124,6 +118,13 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
       if (url.pathname === "/voice") {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
         return res.end(readFileSync(VOICE_PAGE));
+      }
+      if (url.pathname === "/talk/targets") return send(200, targets(db));
+      const ev = url.pathname.match(/^\/talk\/([0-9a-f-]{36})\/events$/);
+      if (ev) {
+        const talk = getTalk(ev[1]);
+        if (!talk) return send(404, { error: "not_found" });
+        return talk.subscribe(res, Number(req.headers["last-event-id"] ?? 0) || 0);
       }
       if (url.pathname === "/usage") {
         return send(200, { providers: await getUsage(url.searchParams.get("refresh") === "1") });

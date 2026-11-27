@@ -5,7 +5,7 @@ import { openDb } from "./db.ts";
 import { indexAll } from "./indexer.ts";
 import { search } from "./search.ts";
 import { startServer, startWatcher, DEFAULT_PORT } from "./server.ts";
-import { mintClientSecret, saveKeyInteractively } from "./voice.ts";
+import { checkKey, saveKeyInteractively } from "./voice.ts";
 
 const [cmd, ...rest] = process.argv.slice(2);
 const db = openDb(process.env.TETHER_DB);
@@ -50,13 +50,12 @@ switch (cmd) {
       console.error(e instanceof Error ? e.message : String(e));
       process.exit(1);
     }
-    try {
-      const s = await mintClientSecret();
-      console.log(`Saved. OpenAI accepted the key (${s.model}). Open http://127.0.0.1:${DEFAULT_PORT}/voice to talk.`);
-    } catch (e) {
-      console.error(`Saved, but the test failed: ${e instanceof Error ? e.message : String(e)}`);
+    const problem = await checkKey();
+    if (problem) {
+      console.error(`Saved, but OpenAI refused the key: ${problem}`);
       process.exit(1);
     }
+    console.log(`Saved. OpenAI accepted the key. Open http://127.0.0.1:${DEFAULT_PORT}/voice to talk.`);
     break;
   }
   default:

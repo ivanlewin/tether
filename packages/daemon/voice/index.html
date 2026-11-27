@@ -6,92 +6,112 @@
 <title>Tether Voice</title>
 <style>
   :root {
-    --bg: #f6f5f2; --fg: #1d1c1a; --muted: #75716a; --line: #e3e0da; --card: #ffffff;
-    --you: #ecebe7; --accent: #c4633a; --accent-soft: #f3d9cc; --ok: #3f7d58; --err: #b3261e;
+    --bg: #f6f5f2; --fg: #1d1c1a; --muted: #75716a; --line: #e3e0da; --card: #ffffff; --sunk: #efede8;
+    --you: #e9e7e2; --accent: #c4633a; --accent-soft: #f3d9cc; --ok: #3f7d58; --err: #b3261e; --warn: #9a6400;
     color-scheme: light;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #161614; --fg: #ecebe8; --muted: #9a968e; --line: #2c2b28; --card: #1f1e1c;
-      --you: #2a2926; --accent: #e07a4f; --accent-soft: #3d2a20; --ok: #7cc495; --err: #f08b84;
+      --bg: #161614; --fg: #ecebe8; --muted: #9a968e; --line: #2c2b28; --card: #1f1e1c; --sunk: #1b1a18;
+      --you: #2a2926; --accent: #e07a4f; --accent-soft: #3d2a20; --ok: #7cc495; --err: #f08b84; --warn: #e3b25c;
       color-scheme: dark;
     }
   }
   * { box-sizing: border-box; }
   body {
-    margin: 0; min-height: 100vh; background: var(--bg); color: var(--fg);
+    margin: 0; height: 100vh; background: var(--bg); color: var(--fg);
     font: 15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     display: grid; grid-template-rows: auto 1fr auto;
   }
-  header {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 14px 20px; border-bottom: 1px solid var(--line);
-  }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
   header h1 { font-size: 15px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
-  header .model { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  header .where { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+  .pill { font-size: 12px; padding: 2px 9px; border-radius: 99px; background: var(--sunk); color: var(--muted); white-space: nowrap; }
+  .pill.busy { background: var(--accent-soft); color: var(--accent); }
 
-  main { overflow-y: auto; padding: 24px 20px 8px; }
-  #log { max-width: 680px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
-  .msg { max-width: 85%; padding: 9px 13px; border-radius: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  main { overflow-y: auto; padding: 20px 20px 8px; }
+  #log { max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+
+  #setup { max-width: 520px; margin: 8vh auto 0; display: grid; gap: 14px; }
+  #setup h2 { font-size: 20px; margin: 0 0 4px; letter-spacing: -0.02em; }
+  #setup p { margin: 0; color: var(--muted); }
+  label { display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
+  select { font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; width: 100%; }
+
+  .msg { max-width: 85%; padding: 8px 13px; border-radius: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .msg.you { align-self: flex-end; background: var(--you); border-bottom-right-radius: 5px; }
-  .msg.tether { align-self: flex-start; background: var(--card); border: 1px solid var(--line); border-bottom-left-radius: 5px; }
-  .msg.pending { color: var(--muted); }
-  .msg.cut::after { content: " —"; color: var(--muted); }
-  .tool {
-    align-self: flex-start; font-size: 12.5px; color: var(--muted);
-    display: inline-flex; gap: 6px; align-items: center; padding: 2px 4px;
-  }
-  .tool::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-  .tool.done::before { background: var(--ok); }
-  .tool.failed::before { background: var(--err); }
-  .note { align-self: center; font-size: 13px; color: var(--muted); text-align: center; max-width: 520px; }
-  .note.error { color: var(--err); }
-  .hint { color: var(--muted); text-align: center; margin: 12vh auto 0; max-width: 420px; }
-  .hint p { margin: 6px 0; }
-  .hint q { color: var(--fg); }
+  .msg.voice { align-self: flex-start; background: var(--card); border: 1px solid var(--line); border-bottom-left-radius: 5px; }
+  .sent { align-self: flex-end; font-size: 12.5px; color: var(--muted); max-width: 85%; text-align: right; }
+  .sent b { color: var(--accent); font-weight: 600; }
 
-  footer {
-    display: flex; flex-direction: column; align-items: center; gap: 10px;
-    padding: 18px 20px calc(22px + env(safe-area-inset-bottom, 0px));
-  }
+  .work { align-self: stretch; border: 1px solid var(--line); border-radius: 14px; background: var(--card); overflow: hidden; }
+  .work header { padding: 8px 12px; border: 0; border-bottom: 1px solid var(--line); gap: 8px; font-size: 13px; font-weight: 600; }
+  .work header .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+  .work.done header .dot { background: var(--ok); }
+  .work.failed header .dot { background: var(--err); }
+  .work:not(.done):not(.failed) header .dot { animation: pulse 1.1s ease-in-out infinite; }
+  .steps { list-style: none; margin: 0; padding: 6px 12px; font-size: 12.5px; color: var(--muted); display: grid; gap: 2px; }
+  .steps li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .steps li.say { white-space: normal; color: var(--fg); }
+  .reply { padding: 10px 14px 12px; border-top: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .reply pre { background: var(--sunk); border-radius: 8px; padding: 8px 10px; overflow-x: auto; font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; }
+  .reply code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--sunk); padding: 0 4px; border-radius: 4px; }
+
+  .ask { border-top: 1px solid var(--line); padding: 10px 12px; display: grid; gap: 8px; background: var(--accent-soft); }
+  .ask .q { font-weight: 600; }
+  .ask .what { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+  .ask .btns { display: flex; gap: 8px; }
+  .ask.resolved { background: transparent; color: var(--muted); }
+  .ask.resolved .btns { display: none; }
+  button.small { font: inherit; font-size: 13px; padding: 5px 14px; border-radius: 99px; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; }
+  button.small.primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+
+  .note { align-self: center; font-size: 13px; color: var(--muted); text-align: center; max-width: 560px; }
+  .note.error { color: var(--err); }
+
+  footer { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px 20px calc(18px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); }
   .controls { display: flex; align-items: center; gap: 18px; }
   #orb {
-    --level: 0;
-    width: 76px; height: 76px; border-radius: 50%; border: 0; cursor: pointer;
-    background: var(--accent); color: #fff;
-    display: grid; place-items: center;
+    --level: 0; width: 72px; height: 72px; border-radius: 50%; border: 0; cursor: pointer;
+    background: var(--accent); color: #fff; display: grid; place-items: center;
     box-shadow: 0 0 0 calc(var(--level) * 22px) var(--accent-soft);
     transition: box-shadow 80ms linear, transform 160ms ease, background 160ms ease;
   }
   #orb:active { transform: scale(0.96); }
   #orb:focus-visible { outline: 2px solid var(--fg); outline-offset: 4px; }
-  #orb svg { width: 30px; height: 30px; }
+  #orb svg { width: 28px; height: 28px; }
   body[data-state="off"] #orb, body[data-state="error"] #orb { background: var(--fg); color: var(--bg); }
   body[data-state="connecting"] #orb { animation: pulse 1.1s ease-in-out infinite; }
-  @keyframes pulse { 50% { opacity: 0.55; } }
-  .side {
-    width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line); cursor: pointer;
-    background: var(--card); color: var(--fg); display: grid; place-items: center;
-  }
+  @keyframes pulse { 50% { opacity: 0.5; } }
+  .side { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line); cursor: pointer; background: var(--card); color: var(--fg); display: grid; place-items: center; }
   .side svg { width: 18px; height: 18px; }
   .side[aria-pressed="true"] { background: var(--err); border-color: var(--err); color: #fff; }
-  .side:disabled { opacity: 0.35; cursor: default; }
-  #state { font-size: 13px; color: var(--muted); min-height: 20px; }
-  @media (prefers-reduced-motion: reduce) { #orb { transition: none; } body[data-state="connecting"] #orb { animation: none; } }
+  .side:disabled { opacity: 0.3; cursor: default; }
+  #state { font-size: 13px; color: var(--muted); min-height: 20px; text-align: center; }
+  @media (prefers-reduced-motion: reduce) { #orb { transition: none; } * { animation: none !important; } }
 </style>
 </head>
 <body data-state="off">
 <header>
   <h1>Tether Voice</h1>
-  <span class="model" id="model"></span>
+  <span class="where" id="where"></span>
+  <span class="pill" id="claudeState" hidden>Claude Code idle</span>
 </header>
 <main>
   <div id="log">
-    <div class="hint" id="hint">
-      <p>Ask about your Claude Code sessions.</p>
-      <p><q>What is running now?</q></p>
-      <p><q>Find the session about the pgbouncer limit. What did we decide?</q></p>
+    <div id="setup">
+      <div>
+        <h2>Talk to Claude Code</h2>
+        <p>You talk, Claude Code does the work, and the voice tells you what it did. Interrupt at any time.</p>
+      </div>
+      <label>Folder
+        <select id="folder"></select>
+      </label>
+      <label>Session
+        <select id="session"></select>
+      </label>
+      <p id="setupNote"></p>
     </div>
   </div>
 </main>
@@ -101,232 +121,316 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
     </button>
     <button id="orb" title="Start (Space)" aria-label="Start talking"></button>
-    <button class="side" id="clear" title="Clear the transcript">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+    <button class="side" id="halt" title="Stop Claude Code's current task" disabled>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor"/></svg>
     </button>
   </div>
-  <div id="state">Push Space or the button to start.</div>
+  <div id="state">Choose a folder, then push Space or the button.</div>
 </footer>
 
 <script>
 "use strict";
 const MIC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>';
-const STOP = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>';
-const STATES = {
-  off: "Push Space or the button to start.",
-  connecting: "Connecting…",
-  listening: "Listening",
-  hearing: "Listening…",
-  thinking: "Thinking…",
-  looking: "Looking at your sessions…",
-  speaking: "Speaking — talk to interrupt",
-  error: "Stopped.",
-};
-const TOOL_LABEL = {
-  search_sessions: (a) => `Searching “${a.query ?? ""}”${a.project ? " in " + a.project : ""}`,
-  list_sessions: (a) => (a.filter === "recent" ? "Listing recent sessions" : "Checking open sessions") + (a.project ? " in " + a.project : ""),
-  read_session: (a) => "Reading a session" + (a.part === "start" ? " (start)" : ""),
-};
+const END = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>';
+const STATES = { off: "Choose a folder, then push Space or the button.", connecting: "Connecting…", on: "Listening — just talk", error: "Stopped." };
 
 const $ = (id) => document.getElementById(id);
-const log = $("log"), orb = $("orb"), muteBtn = $("mute");
-let pc = null, dc = null, mic = null, audioEl = null, ctx = null, meters = [];
-let state = "off", speaking = false, toolsRunning = 0;
-const bubbles = new Map();
+const log = $("log"), orb = $("orb"), muteBtn = $("mute"), haltBtn = $("halt");
+const params = new URLSearchParams(location.search);
+let folders = [];
+let pc = null, dc = null, mic = null, audioEl = null, ctx = null, meters = [], es = null, talkId = null;
+let state = "off", claudeBusy = false, speaking = false;
+let last = null; // { who, el, end_ms }
+let work = null;  // the current Claude Code card
 
-function setState(s) {
+// --- setup -----------------------------------------------------------------------------------------
+
+function ago(ts) {
+  if (!ts) return "";
+  const m = Math.round((Date.now() - Date.parse(ts)) / 60000);
+  return m < 60 ? `${Math.max(m, 1)}m` : m < 2880 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
+}
+
+async function loadTargets() {
+  try {
+    folders = (await (await fetch("/talk/targets")).json()).folders;
+  } catch {
+    $("setupNote").textContent = "The Tether daemon does not answer.";
+    return;
+  }
+  const want = params.get("cwd") || "";
+  // The workspace folder, or the checkout that contains it.
+  const best = folders.filter((f) => want === f.path || want.startsWith(f.path + "/")).sort((a, b) => b.path.length - a.path.length)[0];
+  if (want && !best) folders.unshift({ path: want, label: want.split("/").pop(), sessions: [] });
+  const sel = $("folder");
+  sel.replaceChildren(...folders.map((f) => new Option(`${f.label} — ${f.path.replace(/^\/Users\/[^/]+/, "~")}`, f.path)));
+  sel.value = best ? best.path : want || folders[0]?.path || "";
+  fillSessions();
+}
+
+function fillSessions() {
+  const f = folders.find((x) => x.path === $("folder").value);
+  const sel = $("session");
+  const opts = [new Option("New session", "")];
+  for (const s of f?.sessions ?? []) {
+    const o = new Option(`${s.title.slice(0, 70)} · ${ago(s.updated_at)}${s.running ? " · open elsewhere" : ""}`, s.id);
+    o.disabled = s.running;
+    opts.push(o);
+  }
+  sel.replaceChildren(...opts);
+  const want = params.get("session");
+  if (want && [...sel.options].some((o) => o.value === want && !o.disabled)) sel.value = want;
+}
+$("folder").addEventListener("change", fillSessions);
+
+// --- log -------------------------------------------------------------------------------------------
+
+function scrollDown() { const m = document.querySelector("main"); m.scrollTop = m.scrollHeight; }
+function add(el) { log.appendChild(el); scrollDown(); return el; }
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function note(text, error) { last = null; return add(el("div", "note" + (error ? " error" : ""), text)); }
+
+// Transcript fragments have no turn boundaries; a pause or a change of speaker starts a new bubble.
+function transcript(who, delta, start_ms, end_ms) {
+  if (!delta) return;
+  if (!last || last.who !== who || start_ms - last.end_ms > 1500) {
+    last = { who, el: add(el("div", "msg " + who, "")), end_ms };
+  }
+  last.el.textContent += delta;
+  last.end_ms = end_ms;
+  scrollDown();
+}
+
+function workCard() {
+  if (work && !work.classList.contains("done") && !work.classList.contains("failed")) return work;
+  last = null;
+  work = add(el("section", "work"));
+  const h = el("header");
+  h.append(el("span", "dot"), el("span", null, "Claude Code"));
+  work.append(h, el("ul", "steps"));
+  return work;
+}
+
+function step(text, cls) {
+  const ul = workCard().querySelector(".steps");
+  ul.appendChild(el("li", cls || "", text));
+  while (ul.children.length > 8) ul.firstChild.remove();
+  scrollDown();
+}
+
+// Minimal Markdown: fenced code and inline code, the rest as text.
+function renderReply(md) {
+  const box = el("div", "reply");
+  const parts = md.split(/```[^\n]*\n?/);
+  parts.forEach((p, i) => {
+    if (i % 2) { box.appendChild(el("pre", null, p.replace(/\n$/, ""))); return; }
+    p.split(/(`[^`\n]+`)/).forEach((t) => box.appendChild(t.startsWith("`") && t.endsWith("`") && t.length > 2 ? el("code", null, t.slice(1, -1)) : document.createTextNode(t)));
+  });
+  return box;
+}
+
+const asks = new Map();
+function askCard(a) {
+  const card = workCard();
+  const box = el("div", "ask");
+  if (a.kind === "permission") {
+    box.append(el("div", "q", "Claude Code asks for permission"), el("div", "what", a.what));
+  } else {
+    for (const q of a.questions) box.append(el("div", "q", q.question), el("div", "what", q.options.join(" · ")));
+  }
+  const btns = el("div", "btns");
+  if (a.kind === "permission") {
+    const yes = el("button", "small primary", "Allow"), no = el("button", "small", "Deny");
+    yes.onclick = () => answer(a.id, true); no.onclick = () => answer(a.id, false);
+    btns.append(yes, no);
+  } else {
+    btns.append(el("span", null, "Answer by voice."));
+  }
+  box.appendChild(btns);
+  card.appendChild(box);
+  asks.set(a.id, box);
+  scrollDown();
+}
+
+async function answer(id, allow) {
+  await post(`/talk/${talkId}/answer`, { ask_id: id, allow });
+}
+
+function setBusy(b) {
+  claudeBusy = b;
+  const p = $("claudeState");
+  p.hidden = !talkId;
+  p.textContent = b ? "Claude Code working" : "Claude Code idle";
+  p.classList.toggle("busy", b);
+  haltBtn.disabled = !b;
+}
+
+function onTalkEvent(w) {
+  switch (w.type) {
+    case "started":
+      $("where").textContent = `${w.project} · ${w.resume ? "continued session" : "new session"}`;
+      break;
+    case "heard":
+      break;
+    case "sent": {
+      last = null;
+      const s = el("div", "sent");
+      s.append(el("b", null, w.queued ? "Queued for Claude Code: " : "To Claude Code: "), document.createTextNode(w.text));
+      add(s);
+      workCard();
+      break;
+    }
+    case "stopped":
+      step("Stopped by you.");
+      break;
+    case "claude": onClaude(w.event); break;
+    case "error": note(w.message, true); break;
+    case "ended":
+      note(w.reason + (w.session_id ? " The session stays in Claude Code; you can continue it later." : ""));
+      break;
+  }
+}
+
+function onClaude(e) {
+  switch (e.type) {
+    case "started": $("where").textContent += ` · ${e.model} · ${e.permission_mode}`; break;
+    case "busy": setBusy(true); break;
+    case "idle": setBusy(false); break;
+    case "tool": step("• " + e.what); break;
+    case "text": step(e.text, "say"); break;
+    case "ask": askCard(e.ask); break;
+    case "asked": {
+      const b = asks.get(e.id);
+      if (b) { b.classList.add("resolved"); b.appendChild(el("div", null, e.allowed ? "Allowed." : "Denied.")); }
+      break;
+    }
+    case "done": {
+      const card = workCard();
+      card.classList.add(e.ok ? "done" : "failed");
+      if (e.text) card.appendChild(renderReply(e.text));
+      else if (!e.ok) card.appendChild(el("div", "reply", "Stopped: " + e.error));
+      scrollDown();
+      break;
+    }
+    case "error": note("Claude Code: " + e.message, true); break;
+    case "closed": setBusy(false); break;
+  }
+}
+
+// --- connection ------------------------------------------------------------------------------------
+
+function setState(s, text) {
   state = s;
   document.body.dataset.state = s;
-  $("state").textContent = STATES[s] ?? s;
-  const on = s !== "off" && s !== "error";
-  orb.innerHTML = on ? STOP : MIC;
-  orb.title = on ? "Stop (Space)" : "Start (Space)";
-  orb.setAttribute("aria-label", on ? "Stop" : "Start talking");
-  muteBtn.disabled = !on;
+  $("state").textContent = text ?? STATES[s] ?? s;
+  const on = s === "on" || s === "connecting";
+  orb.innerHTML = on ? END : MIC;
+  orb.title = on ? "End the conversation (Space)" : "Start (Space)";
+  orb.setAttribute("aria-label", on ? "End the conversation" : "Start talking");
+  muteBtn.disabled = s !== "on";
+  $("folder").disabled = $("session").disabled = on;
 }
 setState("off");
 
-function scrollDown() { const m = document.querySelector("main"); m.scrollTop = m.scrollHeight; }
-function add(el) { $("hint")?.remove(); log.appendChild(el); scrollDown(); return el; }
-function note(text, error) { const d = document.createElement("div"); d.className = "note" + (error ? " error" : ""); d.textContent = text; return add(d); }
-
-function bubble(id, who) {
-  let b = bubbles.get(id);
-  if (!b) {
-    b = document.createElement("div");
-    b.className = "msg " + who;
-    bubbles.set(id, add(b));
-  }
-  return b;
+function post(path, body) {
+  return fetch(path, { method: "POST", headers: { "x-tether": "1", "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
 }
 
 async function start() {
+  const cwd = $("folder").value;
+  if (!cwd) return;
+  const resume = $("session").value || undefined;
+  const title = resume ? $("session").selectedOptions[0].textContent : undefined;
   setState("connecting");
   try {
     mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-  } catch (e) {
+  } catch {
     return fail("The browser did not give access to the microphone. Allow it for this page, then try again.");
   }
   try {
-    const r = await fetch("/voice/session", { method: "POST", headers: { "x-tether": "1" } });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.message || `The daemon returned ${r.status}.`);
-    $("model").textContent = j.model;
-
+    $("setup")?.remove();
     pc = new RTCPeerConnection();
     audioEl = new Audio();
     audioEl.autoplay = true;
     pc.ontrack = (e) => { audioEl.srcObject = e.streams[0]; meter(e.streams[0], "remote"); };
     pc.addTrack(mic.getAudioTracks()[0], mic);
     meter(mic, "mic");
-    pc.onconnectionstatechange = () => {
-      if (pc && (pc.connectionState === "failed" || pc.connectionState === "closed")) fail("The connection to OpenAI ended.");
-    };
+    pc.onconnectionstatechange = () => { if (pc && ["failed", "closed"].includes(pc.connectionState)) fail("The voice connection ended."); };
     dc = pc.createDataChannel("oai-events");
-    dc.onopen = () => setState("listening");
-    dc.onmessage = (e) => onEvent(JSON.parse(e.data));
-    dc.onclose = () => { if (state !== "off") fail("The session ended."); };
-
+    dc.onmessage = (m) => onLive(JSON.parse(m.data));
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
-    const ans = await fetch("https://api.openai.com/v1/realtime/calls", {
-      method: "POST",
-      body: offer.sdp,
-      headers: { authorization: `Bearer ${j.value}`, "content-type": "application/sdp" },
-    });
-    if (!ans.ok) throw new Error(`OpenAI refused the call (${ans.status}): ${(await ans.text()).slice(0, 300)}`);
-    await pc.setRemoteDescription({ type: "answer", sdp: await ans.text() });
+    await iceDone(pc);
+    const r = await post("/talk", { sdp: pc.localDescription.sdp, cwd, resume, title });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.message || `The daemon returned ${r.status}.`);
+    talkId = j.talk_id;
+    await pc.setRemoteDescription({ type: "answer", sdp: j.sdp });
+    es = new EventSource(`/talk/${talkId}/events`);
+    es.onmessage = (m) => onTalkEvent(JSON.parse(m.data));
+    setBusy(false);
   } catch (e) {
     fail(e.message || String(e));
   }
 }
 
-function stop(next = "off") {
-  const was = pc;
-  pc = null;
+function iceDone(pc) {
+  if (pc.iceGatheringState === "complete") return Promise.resolve();
+  return new Promise((r) => {
+    const t = setTimeout(r, 2000);
+    pc.addEventListener("icegatheringstatechange", () => { if (pc.iceGatheringState === "complete") { clearTimeout(t); r(); } });
+  });
+}
+
+function onLive(e) {
+  switch (e.type) {
+    case "session.started": setState("on"); break;
+    case "session.input_transcript.delta": transcript("you", e.delta, e.start_ms, e.end_ms); break;
+    case "session.output_transcript.delta": transcript("voice", e.delta, e.start_ms, e.end_ms); speaking = true; clearTimeout(onLive.t); onLive.t = setTimeout(() => (speaking = false), 1200); break;
+    case "session.paused": $("state").textContent = "Standby — talk to wake it"; break;
+    case "session.resumed": $("state").textContent = STATES.on; break;
+    case "error": note("GPT-Live: " + (e.error?.message || "error"), true); break;
+  }
+}
+
+function stop(next = "off", text) {
+  if (talkId) post(`/talk/${talkId}/close`).catch(() => {});
+  const p = pc; pc = null;
   try { dc?.close(); } catch {}
-  try { was?.close(); } catch {}
+  try { p?.close(); } catch {}
   mic?.getTracks().forEach((t) => t.stop());
   if (audioEl) audioEl.srcObject = null;
-  meters = [];
-  ctx?.close().catch(() => {});
-  ctx = null; dc = null; mic = null; speaking = false; toolsRunning = 0;
+  meters = []; ctx?.close().catch(() => {}); ctx = null; dc = null; mic = null;
+  // Keep the event stream a little longer: Claude Code may still finish its turn.
+  const s = es; es = null; setTimeout(() => s?.close(), 120000);
+  talkId = null;
   muteBtn.setAttribute("aria-pressed", "false");
   orb.style.setProperty("--level", 0);
-  setState(next);
+  setState(next, text);
+  haltBtn.disabled = true;
 }
 
 function fail(msg) {
-  if (state === "off") return;
+  if (state === "off" || state === "error") return;
   stop("error");
   note(msg, true);
 }
 
-function send(ev) { if (dc?.readyState === "open") dc.send(JSON.stringify(ev)); }
-
-function idle() { if (state !== "off" && state !== "error" && !speaking && !toolsRunning) setState("listening"); }
-
-function onEvent(ev) {
-  switch (ev.type) {
-    case "input_audio_buffer.speech_started":
-      setState("hearing");
-      break;
-    case "input_audio_buffer.committed":
-      // Keeps the person's words before the reply, even when the transcript comes late.
-      bubble(ev.item_id, "you pending").textContent = "…";
-      break;
-    case "conversation.item.input_audio_transcription.delta": {
-      const b = bubble(ev.item_id, "you");
-      if (b.classList.contains("pending")) { b.classList.remove("pending"); b.textContent = ""; }
-      b.textContent += ev.delta;
-      scrollDown();
-      break;
-    }
-    case "conversation.item.input_audio_transcription.completed": {
-      const b = bubble(ev.item_id, "you");
-      b.classList.remove("pending");
-      if (ev.transcript?.trim()) b.textContent = ev.transcript.trim(); else b.remove();
-      break;
-    }
-    case "conversation.item.input_audio_transcription.failed":
-      bubble(ev.item_id, "you").textContent = "(not heard clearly)";
-      break;
-    case "response.created":
-      setState("thinking");
-      break;
-    case "response.output_audio_transcript.delta":
-      bubble(ev.item_id, "tether").textContent += ev.delta;
-      scrollDown();
-      break;
-    case "output_audio_buffer.started":
-      speaking = true;
-      setState("speaking");
-      break;
-    case "output_audio_buffer.stopped":
-    case "output_audio_buffer.cleared":
-      speaking = false;
-      idle();
-      break;
-    case "response.done":
-      onResponseDone(ev.response);
-      break;
-    case "error":
-      note(ev.error?.message || "OpenAI reported an error.", true);
-      break;
-  }
-}
-
-async function onResponseDone(r) {
-  if (r?.status === "cancelled") for (const o of r.output ?? []) bubbles.get(o.id)?.classList.add("cut");
-  if (r?.status === "failed") note(r.status_details?.error?.message || "The reply failed.", true);
-  const calls = (r?.output ?? []).filter((o) => o.type === "function_call");
-  if (!calls.length) return idle();
-  toolsRunning++;
-  setState("looking");
-  await Promise.all(calls.map(runCall));
-  toolsRunning--;
-  send({ type: "response.create" });
-}
-
-async function runCall(call) {
-  let args = {};
-  try { args = JSON.parse(call.arguments || "{}"); } catch {}
-  const chip = add(Object.assign(document.createElement("div"), { className: "tool", textContent: (TOOL_LABEL[call.name] ?? (() => call.name))(args) }));
-  let output;
-  try {
-    const r = await fetch("/voice/tool", {
-      method: "POST",
-      headers: { "x-tether": "1", "content-type": "application/json" },
-      body: JSON.stringify({ name: call.name, arguments: call.arguments }),
-    });
-    output = await r.json();
-    if (!r.ok) throw new Error(output.message || `The daemon returned ${r.status}.`);
-    chip.classList.add(output.error ? "failed" : "done");
-    if (typeof output.count === "number") chip.textContent += ` · ${output.count} found`;
-  } catch (e) {
-    output = { error: String(e.message || e) };
-    chip.classList.add("failed");
-  }
-  send({ type: "conversation.item.create", item: { type: "function_call_output", call_id: call.call_id, output: JSON.stringify(output) } });
-}
-
-// The orb grows with the voice that is on: the person's while listening, Tether's while speaking.
+// The orb follows the voice that is on: yours while you talk, the assistant's while it speaks.
 function meter(stream, kind) {
   ctx ??= new AudioContext();
-  const src = ctx.createMediaStreamSource(stream);
   const an = ctx.createAnalyser();
   an.fftSize = 512;
-  src.connect(an);
+  ctx.createMediaStreamSource(stream).connect(an);
   meters.push({ kind, an, buf: new Float32Array(an.fftSize) });
   if (meters.length === 1) requestAnimationFrame(tick);
 }
 let smooth = 0;
 function tick() {
   if (!meters.length) return;
-  const want = speaking ? "remote" : "mic";
-  const m = meters.find((x) => x.kind === want);
+  const m = meters.find((x) => x.kind === (speaking ? "remote" : "mic"));
   let level = 0;
-  if (m && !(want === "mic" && muteBtn.getAttribute("aria-pressed") === "true")) {
+  if (m && !(m.kind === "mic" && muteBtn.getAttribute("aria-pressed") === "true")) {
     m.an.getFloatTimeDomainData(m.buf);
     let sum = 0;
     for (const v of m.buf) sum += v * v;
@@ -342,19 +446,18 @@ function toggleMute() {
   const muted = muteBtn.getAttribute("aria-pressed") !== "true";
   mic.getAudioTracks().forEach((t) => (t.enabled = !muted));
   muteBtn.setAttribute("aria-pressed", String(muted));
-  muteBtn.title = muted ? "Unmute (M)" : "Mute the microphone (M)";
-  $("state").textContent = muted ? "Muted" : STATES[state];
+  $("state").textContent = muted ? "Muted" : STATES.on;
 }
 
-orb.addEventListener("click", () => (state === "off" || state === "error" ? start() : stop()));
+orb.addEventListener("click", () => (state === "on" || state === "connecting" ? stop() : start()));
 muteBtn.addEventListener("click", toggleMute);
-$("clear").addEventListener("click", () => { bubbles.clear(); log.replaceChildren(); });
+haltBtn.addEventListener("click", () => talkId && post(`/talk/${talkId}/interrupt`));
 document.addEventListener("keydown", (e) => {
-  if (e.target.closest?.("input, textarea")) return;
+  if (e.target.closest?.("input, textarea, select")) return;
   if (e.code === "Space" && e.target === document.body) { e.preventDefault(); orb.click(); }
   else if (e.key === "m" || e.key === "M") toggleMute();
 });
-window.addEventListener("beforeunload", () => stop());
+loadTargets();
 </script>
 </body>
 </html>
