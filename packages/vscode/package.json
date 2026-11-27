@@ -42,15 +42,58 @@
         "title": "Refresh",
         "category": "Tether",
         "icon": "$(refresh)"
-      }
+      },
+      {
+        "command": "tether.sortGroups",
+        "title": "Sort groups",
+        "category": "Tether",
+        "icon": "$(list-filter)"
+      },
+      { "command": "tether.openSession", "title": "Open" },
+      { "command": "tether.openSessionInNewWindow", "title": "Open in new window" },
+      { "command": "tether.moveSession", "title": "Move to another folder…" },
+      { "command": "tether.copySessionId", "title": "Copy session id" }
     ],
     "menus": {
       "view/title": [
         {
+          "command": "tether.sortGroups",
+          "when": "view == tether.sessions",
+          "group": "navigation@1"
+        },
+        {
           "command": "tether.refresh",
           "when": "view == tether.sessions",
-          "group": "navigation"
+          "group": "navigation@2"
         }
+      ],
+      "webview/context": [
+        {
+          "command": "tether.openSession",
+          "when": "webviewId == 'tether.sessions' && webviewSection == 'session'",
+          "group": "1_open@1"
+        },
+        {
+          "command": "tether.openSessionInNewWindow",
+          "when": "webviewId == 'tether.sessions' && webviewSection == 'session'",
+          "group": "1_open@2"
+        },
+        {
+          "command": "tether.moveSession",
+          "when": "webviewId == 'tether.sessions' && webviewSection == 'session'",
+          "group": "2_edit@1"
+        },
+        {
+          "command": "tether.copySessionId",
+          "when": "webviewId == 'tether.sessions' && webviewSection == 'session'",
+          "group": "3_copy@1"
+        }
+      ],
+      "commandPalette": [
+        { "command": "tether.openSession", "when": "false" },
+        { "command": "tether.openSessionInNewWindow", "when": "false" },
+        { "command": "tether.moveSession", "when": "false" },
+        { "command": "tether.copySessionId", "when": "false" }
       ]
     },
     "configuration": {

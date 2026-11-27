@@ -1,4 +1,4 @@
-// Daemon client and session opening, shared by the sidebar and the quick pick.
+// Daemon client and session actions, shared by the sidebar and the commands.
 import * as vscode from "vscode";
 
 // The official Claude Code extension opens a session by id with this command.
@@ -10,32 +10,52 @@ export type Session = {
   id: string;
   title: string;
   cwd: string | null;
+  repo_root: string | null;
   git_branch: string | null;
   updated_at: string | null;
 };
 export type Hit = { role: string; kind: string; snippet: string };
-export type Result = Session & { hit_count: number; hits: Hit[] };
+export type Result = Session & { hit_count?: number; hits?: Hit[] };
+export type Group = { repo_root: string; name: string; updated_at: string | null; sessions: Result[] };
 type Pending = { session_id: string; cwd: string; at: number };
+
+export class DaemonError extends Error {
+  code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
 
 export function daemonUrl(): string {
   return vscode.workspace.getConfiguration("tether").get<string>("daemonUrl") ?? "http://127.0.0.1:7433";
 }
 
-async function fetchJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(daemonUrl() + path, { signal });
-  if (!res.ok) throw new Error(`daemon returned ${res.status}`);
-  return (await res.json()) as T;
+async function call<T>(path: string, init?: RequestInit & { signal?: AbortSignal }): Promise<T> {
+  const res = await fetch(daemonUrl() + path, init);
+  const body = (await res.json().catch(() => ({}))) as any;
+  if (!res.ok) throw new DaemonError(body.error ?? "http_" + res.status, body.message ?? `The daemon returned ${res.status}.`);
+  return body as T;
 }
 
-export async function searchSessions(query: string, signal?: AbortSignal): Promise<Result[]> {
-  return (await fetchJson<{ results: Result[] }>(`/search?q=${encodeURIComponent(query)}&limit=40`, signal)).results;
+export async function fetchGroups(query: string, signal?: AbortSignal): Promise<Group[]> {
+  const q = query.trim();
+  return (await call<{ groups: Group[] }>(`/groups${q ? "?q=" + encodeURIComponent(q) : ""}`, { signal })).groups;
 }
 
-export async function recentSessions(signal?: AbortSignal): Promise<Session[]> {
-  return (await fetchJson<{ sessions: Session[] }>("/sessions?limit=50", signal)).sessions;
+export async function resolveRepo(cwd: string): Promise<string> {
+  return (await call<{ repo_root: string }>(`/resolve?cwd=${encodeURIComponent(cwd)}`)).repo_root;
 }
 
-function workspaceContains(cwd: string): boolean {
+export async function moveSessionTo(id: string, cwd: string) {
+  return call<{ from: string; to: string }>(`/sessions/${id}/move`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-tether": "1" },
+    body: JSON.stringify({ cwd }),
+  });
+}
+
+export function workspaceContains(cwd: string): boolean {
   return (vscode.workspace.workspaceFolders ?? []).some(
     (f) => cwd === f.uri.fsPath || cwd.startsWith(f.uri.fsPath + "/"),
   );
@@ -43,22 +63,23 @@ function workspaceContains(cwd: string): boolean {
 
 // Claude Code finds a session through the folder it ran in. A session from another folder opens
 // in a window for that folder; that window's Tether picks the pending session up on activation.
-export async function openSession(context: vscode.ExtensionContext, s: Session) {
-  if (!s.cwd || workspaceContains(s.cwd)) {
+export async function openSession(context: vscode.ExtensionContext, s: Session, where?: "here" | "window") {
+  if (!s.cwd || where === "here" || (where === undefined && workspaceContains(s.cwd))) {
     await openInClaude(s.id);
     return;
   }
-  const choice = await vscode.window.showInformationMessage(
-    `This session ran in ${s.cwd}.`,
-    "Open in a new window",
-    "Open here",
-  );
-  if (choice === "Open here") await openInClaude(s.id);
-  else if (choice === "Open in a new window") {
-    const pending: Pending = { session_id: s.id, cwd: s.cwd, at: Date.now() };
-    await context.globalState.update(PENDING_KEY, pending);
-    await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(s.cwd), { forceNewWindow: true });
+  if (where === undefined) {
+    const choice = await vscode.window.showInformationMessage(
+      `This session ran in ${tilde(s.cwd)}.`,
+      "Open in a new window",
+      "Open here",
+    );
+    if (choice === "Open here") return openInClaude(s.id);
+    if (choice !== "Open in a new window") return;
   }
+  const pending: Pending = { session_id: s.id, cwd: s.cwd, at: Date.now() };
+  await context.globalState.update(PENDING_KEY, pending);
+  await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(s.cwd), { forceNewWindow: true });
 }
 
 export async function consumePending(context: vscode.ExtensionContext) {
@@ -76,9 +97,20 @@ async function openInClaude(session_id: string) {
   }
 }
 
+export function tilde(p: string): string {
+  const home = process.env.HOME;
+  return home && (p === home || p.startsWith(home + "/")) ? "~" + p.slice(home.length) : p;
+}
+
+// What tells sessions in one group apart: the worktree or subfolder, and the branch.
 export function where(s: Session): string {
-  const folder = s.cwd?.split("/").pop() ?? "?";
-  return s.git_branch && s.git_branch !== "HEAD" ? `${folder} (${s.git_branch})` : folder;
+  const parts: string[] = [];
+  if (s.cwd && s.repo_root && s.cwd !== s.repo_root) {
+    parts.push(s.cwd.startsWith(s.repo_root + "/") ? s.cwd.slice(s.repo_root.length + 1) : (s.cwd.split("/").pop() ?? s.cwd));
+  }
+  const branchShownByFolder = parts[0] !== undefined && s.git_branch !== null && parts[0].startsWith(s.git_branch.slice(0, 30));
+  if (s.git_branch && s.git_branch !== "HEAD" && !branchShownByFolder) parts.push(s.git_branch);
+  return parts.join(" · ");
 }
 
 export function age(ts: string | null): string {
