@@ -1,0 +1,39 @@
+#!/usr/bin/env node
+// tether index | search <query> | serve
+import { openDb } from "./db.ts";
+import { indexAll } from "./indexer.ts";
+import { search } from "./search.ts";
+import { startServer, startWatcher, DEFAULT_PORT } from "./server.ts";
+
+const [cmd, ...rest] = process.argv.slice(2);
+const db = openDb(process.env.TETHER_DB);
+
+switch (cmd) {
+  case "index": {
+    console.log(indexAll(db));
+    break;
+  }
+  case "search": {
+    const query = rest.join(" ");
+    const t0 = performance.now();
+    const results = search(db, query, { limit: 15 });
+    for (const r of results) {
+      console.log(`\n${r.title.slice(0, 90)}  (${r.hit_count} hits, ${r.updated_at?.slice(0, 10)})`);
+      console.log(`  ${r.id}  ${r.cwd ?? ""}`);
+      for (const h of r.hits) console.log(`  ${h.role}/${h.kind}: ${h.snippet.replace(/\s+/g, " ")}`);
+    }
+    console.log(`\n${results.length} sessions in ${Math.round(performance.now() - t0)} ms`);
+    break;
+  }
+  case "serve": {
+    const port = Number(process.env.TETHER_PORT ?? DEFAULT_PORT);
+    console.log("indexing…", indexAll(db));
+    startWatcher(db);
+    startServer(db, port);
+    console.log(`tether listening on http://127.0.0.1:${port}`);
+    break;
+  }
+  default:
+    console.error("usage: tether index | search <query> | serve");
+    process.exit(1);
+}

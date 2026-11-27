@@ -1,0 +1,91 @@
+// Local HTTP API and file watcher. Binds 127.0.0.1 only until phase 2 adds auth.
+import type { DatabaseSync } from "node:sqlite";
+import { createServer } from "node:http";
+import { watch } from "node:fs";
+import { join } from "node:path";
+import { indexAll, indexFile, CLAUDE_PROJECTS } from "./indexer.ts";
+import { search, listSessions, sessionMessages } from "./search.ts";
+
+export const DEFAULT_PORT = 7433;
+
+const DEBOUNCE_MS = 400;
+// FSEvents can drop events; a periodic pass catches what the watcher missed.
+const RESCAN_MS = 5 * 60 * 1000;
+
+export function startWatcher(db: DatabaseSync, root = CLAUDE_PROJECTS, onChange?: (session_id: string) => void) {
+  const pending = new Map<string, NodeJS.Timeout>();
+  const w = watch(root, { recursive: true }, (_event, rel) => {
+    if (!rel || !rel.endsWith(".jsonl") || rel.includes("/subagents/")) return;
+    const path = join(root, rel);
+    clearTimeout(pending.get(path));
+    pending.set(
+      path,
+      setTimeout(() => {
+        pending.delete(path);
+        try {
+          const added = indexFile(db, path);
+          if (added) onChange?.(rel.split("/").pop()!.replace(/\.jsonl$/, ""));
+        } catch (e) {
+          console.error(`index failed: ${path}`, e);
+        }
+      }, DEBOUNCE_MS),
+    );
+  });
+  const timer = setInterval(() => indexAll(db, root), RESCAN_MS);
+  return () => {
+    w.close();
+    clearInterval(timer);
+  };
+}
+
+export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const send = (status: number, body: unknown) => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+    try {
+      if (req.method !== "GET") return send(405, { error: "method_not_allowed" });
+      if (url.pathname === "/search") {
+        const q = url.searchParams.get("q") ?? "";
+        return send(200, {
+          results: search(db, q, {
+            limit: num(url.searchParams.get("limit")),
+            include_tools: url.searchParams.get("include_tools") !== "false",
+            cwd_prefix: url.searchParams.get("cwd_prefix") ?? undefined,
+          }),
+        });
+      }
+      if (url.pathname === "/sessions") {
+        return send(200, {
+          sessions: listSessions(db, {
+            limit: num(url.searchParams.get("limit")),
+            before: url.searchParams.get("before") ?? undefined,
+          }),
+        });
+      }
+      const m = url.pathname.match(/^\/sessions\/([0-9a-f-]{36})\/messages$/);
+      if (m) {
+        return send(200, {
+          messages: sessionMessages(db, m[1], {
+            after_id: num(url.searchParams.get("after_id")),
+            limit: num(url.searchParams.get("limit")),
+          }),
+        });
+      }
+      if (url.pathname === "/health") return send(200, { ok: true });
+      send(404, { error: "not_found" });
+    } catch (e) {
+      console.error(e);
+      send(500, { error: "internal" });
+    }
+  });
+  server.listen(port, "127.0.0.1");
+  return server;
+}
+
+function num(v: string | null): number | undefined {
+  const n = v === null ? NaN : Number(v);
+  return Number.isFinite(n) ? n : undefined;
+}

@@ -1,0 +1,52 @@
+# Tether
+
+Work with the coding agents on your Mac from VS Code and from your phone: search every session,
+control sessions remotely, and talk to them by voice.
+
+## Decisions (2026-11-27)
+
+| Topic             | Decision                                                                                   |
+| ----------------- | ------------------------------------------------------------------------------------------ |
+| Session ownership | Daemon owns remote sessions (Claude Agent SDK) + a "take it with me" resume handoff, with a lock |
+| Agents in v1      | Claude Code only. Codex later.                                                             |
+| Build order       | 1. daemon + search → 2. iOS remote control → 3. voice                                      |
+| Network (phase 2) | Tailscale (private, no server)                                                             |
+| Voice (phase 3)   | OpenAI Realtime (`gpt-realtime`) over WebRTC from a native SwiftUI app; a dispatcher with tools, not a coder |
+
+## Architecture
+
+```
+ iPhone (SwiftUI) ◄── Tailscale ──► Daemon on the Mac (Node 24, TypeScript, no build step)
+   └─ WebRTC ─► OpenAI Realtime       • Indexer: ~/.claude/projects/**/*.jsonl → SQLite FTS5
+                                      • Session runner (phase 2): Claude Agent SDK
+                                      • HTTP API (+ WebSocket in phase 2)
+                                    ▲
+ VS Code extension ─────────────────┘  search panel; opens a hit in the official Claude Code panel
+```
+
+## Facts this design relies on
+
+- Claude Code writes one JSONL file per session: `~/.claude/projects/<cwd-slug>/<session_id>.jsonl`.
+  Subagents write to `<session_id>/subagents/*.jsonl` (not indexed in v1).
+- Useful records: `user` (index when not `isMeta` and not a `tool_result`), `assistant` (`text` and
+  `tool_use` blocks), `ai-title`, `custom-title`. Most of the bytes are `attachment` and
+  `api-request*` records, which the indexer skips before `JSON.parse`.
+- The official extension opens any session by id: command `claude-vscode.editor.open(session_id,
+  prompt?)` or URI `vscode://anthropic.claude-code/open?session=<id>&prompt=<text>`.
+- Node 24's built-in `node:sqlite` has FTS5, so the daemon needs no native module.
+
+## Phase 1 (this phase)
+
+- `tether index`: incremental index (byte offset per file; a shrunk file is indexed again).
+- `tether search <query>`: hits grouped by session, ranked by bm25, with snippets.
+- `tether serve`: watches the folder and serves `GET /search`, `GET /sessions`,
+  `GET /sessions/:id/messages` on `127.0.0.1`.
+- VS Code extension: a search command that opens the hit in the official panel.
+
+The index lives in `~/.tether/index.db`.
+
+## Open questions
+
+- Phase 2: how does the daemon know that a session is open in the official panel (the lock)?
+- Phase 2: does Claude Code's own Remote Control already cover the phone part?
+- Phase 3: iOS background audio with a locked screen (see `~/projects/talk/PLAN.md`).

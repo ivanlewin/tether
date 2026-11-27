@@ -1,0 +1,22 @@
+{
+  "name": "@tether/daemon",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "tether": "./src/cli.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "index": "node src/cli.ts index",
+    "search": "node src/cli.ts search",
+    "serve": "node src/cli.ts serve",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "typescript": "7.0.2"
+  }
+}
