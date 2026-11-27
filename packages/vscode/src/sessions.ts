@@ -28,7 +28,8 @@ export type Subgroup = {
 };
 export type Group = { repo_root: string; name: string; exists: boolean; updated_at: string | null; count: number; subgroups: Subgroup[] };
 export type Checkout = { repo_root: string; worktree: string; branch: string | null };
-type Pending = { session_id: string; cwd: string; at: number };
+// No session_id: start a new session.
+type Pending = { session_id?: string; cwd: string; at: number };
 
 export class DaemonError extends Error {
   code: string;
@@ -75,6 +76,10 @@ export function trashSession(id: string) {
   return post<{ trashed_to: string }>(`/sessions/${id}/trash`, {});
 }
 
+export function renameSession(id: string, title: string) {
+  return post<{ title: string; running: boolean }>(`/sessions/${id}/rename`, { title });
+}
+
 export function setArchived(ids: string[], archived: boolean) {
   return post<{ count: number }>("/archive", { ids, archived });
 }
@@ -106,6 +111,15 @@ export async function openSession(context: vscode.ExtensionContext, s: Session, 
   await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(s.cwd), { forceNewWindow: true });
 }
 
+// A new Claude Code session in a folder: here when this window has the folder, else in a new
+// window for it (picked up by consumePending there).
+export async function newSession(context: vscode.ExtensionContext, cwd?: string) {
+  if (!cwd || workspaceContains(cwd)) return openInClaude();
+  const pending: Pending = { cwd, at: Date.now() };
+  await context.globalState.update(PENDING_KEY, pending);
+  await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(cwd), { forceNewWindow: true });
+}
+
 export async function consumePending(context: vscode.ExtensionContext) {
   const p = context.globalState.get<Pending>(PENDING_KEY);
   if (!p || Date.now() - p.at > PENDING_TTL_MS || !workspaceContains(p.cwd)) return;
@@ -113,7 +127,8 @@ export async function consumePending(context: vscode.ExtensionContext) {
   await openInClaude(p.session_id);
 }
 
-async function openInClaude(session_id: string) {
+// Without a session id, Claude Code opens a new session.
+async function openInClaude(session_id?: string) {
   try {
     await vscode.commands.executeCommand(CLAUDE_OPEN, session_id);
   } catch (e) {

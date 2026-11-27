@@ -43,6 +43,12 @@
         "category": "Tether"
       },
       {
+        "command": "tether.newSession",
+        "title": "New session",
+        "category": "Tether",
+        "icon": "$(add)"
+      },
+      {
         "command": "tether.refresh",
         "title": "Refresh",
         "category": "Tether",
@@ -67,6 +73,10 @@
       {
         "command": "tether.openSessionInNewWindow",
         "title": "Open in new window"
+      },
+      {
+        "command": "tether.renameSession",
+        "title": "Rename…"
       },
       {
         "command": "tether.moveSession",
@@ -99,6 +109,10 @@
       {
         "command": "tether.trashAll",
         "title": "Move all sessions to Trash…"
+      },
+      {
+        "command": "tether.newSessionHere",
+        "title": "New session here"
       }
     ],
     "menus": {
@@ -107,6 +121,11 @@
           "command": "tether.refreshUsage",
           "when": "view == tether.usage",
           "group": "navigation"
+        },
+        {
+          "command": "tether.newSession",
+          "when": "view == tether.sessions",
+          "group": "navigation@0"
         },
         {
           "command": "tether.sortGroups",
@@ -128,6 +147,11 @@
         {
           "command": "tether.openSessionInNewWindow",
           "group": "1_open@2",
+          "when": "webviewId == 'tether.sessions' && webviewSection == 'session'"
+        },
+        {
+          "command": "tether.renameSession",
+          "group": "2_edit@0",
           "when": "webviewId == 'tether.sessions' && webviewSection == 'session'"
         },
         {
@@ -154,6 +178,11 @@
           "command": "tether.trashSession",
           "group": "9_trash@1",
           "when": "webviewId == 'tether.sessions' && webviewSection == 'session'"
+        },
+        {
+          "command": "tether.newSessionHere",
+          "group": "0_new@1",
+          "when": "webviewId == 'tether.sessions' && webviewSection =~ /^(group|subgroup)$/ && !deleted"
         },
         {
           "command": "tether.archiveAll",
@@ -210,6 +239,14 @@
         },
         {
           "command": "tether.trashAll",
+          "when": "false"
+        },
+        {
+          "command": "tether.renameSession",
+          "when": "false"
+        },
+        {
+          "command": "tether.newSessionHere",
           "when": "false"
         }
       ]

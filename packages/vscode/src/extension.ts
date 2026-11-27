@@ -3,10 +3,10 @@
 import * as vscode from "vscode";
 import { SidebarProvider, type SortMode } from "./sidebar";
 import { UsageProvider } from "./usage";
-import { consumePending, openSession, moveSessionTo, trashSession, setArchived, tilde, DaemonError, type Session, type Result } from "./sessions";
+import { consumePending, openSession, newSession, moveSessionTo, renameSession, trashSession, setArchived, tilde, DaemonError, type Session, type Result } from "./sessions";
 
 // What VS Code passes to a webview/context menu command: the element's data-vscode-context.
-type MenuContext = { sessionId?: string; groupKey?: string; subKey?: string };
+type MenuContext = { sessionId?: string; groupKey?: string; subKey?: string; path?: string };
 
 export function activate(context: vscode.ExtensionContext) {
   const sidebar = new SidebarProvider(context, (s) => void openSession(context, s));
@@ -36,6 +36,8 @@ export function activate(context: vscode.ExtensionContext) {
       sidebar.focusSearch();
     }),
     vscode.commands.registerCommand("tether.sortGroups", () => pickSort(sidebar)),
+    cmd("tether.newSession", () => newSession(context)),
+    cmd("tether.newSessionHere", (arg) => newSession(context, arg.path)),
 
     cmd("tether.openSession", (arg) => {
       const s = sessionOf(arg);
@@ -49,6 +51,10 @@ export function activate(context: vscode.ExtensionContext) {
       if (!arg.sessionId) return;
       await vscode.env.clipboard.writeText(arg.sessionId);
       vscode.window.setStatusBarMessage("Session id copied", 2000);
+    }),
+    cmd("tether.renameSession", async (arg) => {
+      const s = sessionOf(arg);
+      if (s) await renameFlow(sidebar, s);
     }),
     cmd("tether.moveSession", async (arg) => {
       const s = sessionOf(arg);
@@ -92,6 +98,19 @@ async function pickSort(sidebar: SidebarProvider) {
 
 function plural(n: number, one: string) {
   return `${n} ${one}${n === 1 ? "" : "s"}`;
+}
+
+async function renameFlow(sidebar: SidebarProvider, s: Session) {
+  const title = await vscode.window.showInputBox({
+    title: "Rename session",
+    value: s.title,
+    prompt: "Claude Code shows this name too.",
+    validateInput: (v) => (v.trim() ? undefined : "Type a name."),
+  });
+  if (title === undefined || title.trim() === s.title) return;
+  const r = await renameSession(s.id, title);
+  sidebar.refresh();
+  if (r.running) vscode.window.showInformationMessage("Renamed. The open Claude Code tab shows the new name when you open the session again.");
 }
 
 // Reversible, so no confirmation: the message offers Undo instead.

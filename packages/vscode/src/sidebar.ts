@@ -18,6 +18,7 @@ type Toggle = { type: "toggle"; scope: "group" | "sub" | "archived"; key: string
 type FromWebview =
   | { type: "query"; seq: number; query: string }
   | { type: "open"; id: string }
+  | { type: "rename"; id: string }
   | Toggle
   | { type: "reorder"; order: string[] }
   | { type: "installAgent" };
@@ -104,6 +105,9 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         if (s) this.onOpen(s);
         break;
       }
+      case "rename":
+        await vscode.commands.executeCommand("tether.renameSession", { sessionId: m.id });
+        break;
       case "toggle":
         await this.saveToggle(m);
         break;
@@ -345,7 +349,7 @@ function html(nonce: string): string {
 
   function subHtml(g, s, gi, si) {
     return '<div class="sub' + (s.open ? "" : " closed") + (s.deleted ? " deleted" : "") + '" data-gi="' + gi + '" data-si="' + si + '">' +
-      '<div class="sh" title="' + esc(s.path) + '"' + ctx({ webviewSection: "subgroup", subKey: s.key, deleted: s.deleted }) + '>' + CHEV + ICON[s.kind] +
+      '<div class="sh" title="' + esc(s.path) + '"' + ctx({ webviewSection: "subgroup", subKey: s.key, path: s.path, deleted: s.deleted }) + '>' + CHEV + ICON[s.kind] +
         '<span class="name">' + esc(s.name) + '</span>' +
         (s.detail ? '<span class="detail">' + esc(s.detail) + '</span>' : "") +
         (s.current ? '<span class="badge">current</span>' : "") +
@@ -367,7 +371,7 @@ function html(nonce: string): string {
         : paged("g:" + g.key, g.subs, (s, si) => subHtml(g, s, gi, g.subs.indexOf(s)));
       return '<section data-gi="' + gi + '" class="' + (g.open ? "" : "closed") + (g.deleted ? " deleted" : "") + '">' +
         '<div class="gh" title="' + esc(g.path) + '"' + (data.sortable && !g.current ? ' draggable="true"' : "") +
-          ctx({ webviewSection: "group", groupKey: g.key, deleted: g.deleted }) + '>' + CHEV +
+          ctx({ webviewSection: "group", groupKey: g.key, path: g.path, deleted: g.deleted }) + '>' + CHEV +
           '<span class="name">' + esc(g.name) + '</span>' + (g.current ? '<span class="badge">current</span>' : "") +
           (g.deleted ? '<span class="badge gone">folder deleted</span>' : "") +
           '<span class="count">' + g.count + '</span></div>' + body +
@@ -400,6 +404,7 @@ function html(nonce: string): string {
     if (e.key === "ArrowDown") { e.preventDefault(); move(1); }
     else if (e.key === "ArrowUp") { e.preventDefault(); move(-1); }
     else if (e.key === "Enter") { e.preventDefault(); open(sel || rows()[0]?.dataset.id); }
+    else if (e.key === "F2" && sel) { e.preventDefault(); vscode.postMessage({ type: "rename", id: sel }); }
     else if (e.key === "Escape" && q.value) { e.preventDefault(); q.value = ""; save(); send(); }
   });
 
