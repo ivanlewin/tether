@@ -77,6 +77,18 @@ Read the way Orca reads it (github.com/stablyai/orca, MIT, `src/main/rate-limits
 - Not done yet: Orca's passive Claude source, a statusline script that receives `rate_limits` from
   Claude Code ≥ 2.1.80. It needs a terminal session; the VS Code panel does not run statuslines.
 
+## Renaming a session
+
+`POST /sessions/:id/rename {title}` appends `{"type":"custom-title","sessionId","customTitle"}`,
+the record that Claude Code's own rename writes; the newest one wins in Claude's panel too. An open
+Claude Code tab keeps the old name in memory until the session opens again.
+
+## New session
+
+The sidebar's + button runs `claude-vscode.editor.open` with no session id, which starts a new
+session. "New session here" on a group or subgroup does the same in that folder, in a new window
+when this window does not have the folder.
+
 ## Moving a session
 
 `POST /sessions/:id/move {cwd}` (header `x-tether: 1`) refuses a running session, writes the JSONL

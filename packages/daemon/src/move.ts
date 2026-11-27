@@ -1,7 +1,7 @@
-// Moves a Claude Code session to another folder, so `claude --resume` and the VS Code panel
-// find it there. Claude Code files a session under ~/.claude/projects/<slug of its cwd>/.
+// Changes to a Claude Code session's files: rename, move to another folder, move to the Trash.
+// Claude Code files a session under ~/.claude/projects/<slug of its cwd>/.
 import type { DatabaseSync } from "node:sqlite";
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, closeSync, createReadStream, createWriteStream, existsSync, openSync, readSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
 import { homedir } from "node:os";
@@ -39,6 +39,34 @@ export function runningPid(session_id: string): number | null {
     }
   }
   return null;
+}
+
+const MAX_TITLE = 200;
+
+// Appends the record that Claude Code's own rename writes; the newest custom-title wins, in the
+// Claude Code panel and here. A running session keeps its old name in its open tab.
+export function renameSession(db: DatabaseSync, session_id: string, title: string) {
+  const row = db.prepare("select path from sessions where id = ?").get(session_id) as { path: string } | undefined;
+  if (!row) throw new MoveError("not_found", "No session with this id.");
+  const clean = title.replace(/\s+/g, " ").trim().slice(0, MAX_TITLE);
+  if (!clean) throw new MoveError("bad_title", "The name is empty.");
+  const record = JSON.stringify({ type: "custom-title", sessionId: session_id, customTitle: clean }) + "\n";
+  appendFileSync(row.path, (endsWithNewline(row.path) ? "" : "\n") + record);
+  indexFile(db, row.path);
+  return { session_id, title: clean, running: runningPid(session_id) !== null };
+}
+
+function endsWithNewline(path: string): boolean {
+  const size = statSync(path).size;
+  if (size === 0) return true;
+  const fd = openSync(path, "r");
+  try {
+    const b = Buffer.alloc(1);
+    readSync(fd, b, 0, 1, size - 1);
+    return b[0] === 0x0a;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 export async function moveSession(db: DatabaseSync, session_id: string, target: string) {

@@ -7,7 +7,7 @@ import { indexAll, indexFile, CLAUDE_PROJECTS } from "./indexer.ts";
 import { search, listSessions, sessionMessages } from "./search.ts";
 import { groups } from "./groups.ts";
 import { resolveRepos, resolvePath } from "./repo.ts";
-import { moveSession, trashSession, MoveError } from "./move.ts";
+import { moveSession, renameSession, trashSession, MoveError } from "./move.ts";
 import { setArchived } from "./archive.ts";
 import { getUsage } from "./usage.ts";
 
@@ -64,13 +64,17 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
       if (req.method === "POST") {
         if (req.headers[WRITE_HEADER] !== "1") return send(403, { error: "forbidden" });
         const body = await readJson(req);
-        const action = url.pathname.match(/^\/sessions\/([0-9a-f-]{36})\/(move|trash)$/);
+        const action = url.pathname.match(/^\/sessions\/([0-9a-f-]{36})\/(move|trash|rename)$/);
         try {
           if (action?.[2] === "move") {
             if (typeof body.cwd !== "string") return send(400, { error: "bad_request", message: "cwd is required." });
             return send(200, await moveSession(db, action[1], body.cwd));
           }
           if (action?.[2] === "trash") return send(200, trashSession(db, action[1]));
+          if (action?.[2] === "rename") {
+            if (typeof body.title !== "string") return send(400, { error: "bad_request", message: "title is required." });
+            return send(200, renameSession(db, action[1], body.title));
+          }
         } catch (e) {
           if (e instanceof MoveError) return send(409, { error: e.code, message: e.message });
           throw e;
