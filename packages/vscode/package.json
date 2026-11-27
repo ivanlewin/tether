@@ -1,0 +1,43 @@
+{
+  "name": "tether",
+  "displayName": "Tether",
+  "description": "Search the content of every Claude Code session and open a hit in the Claude Code panel.",
+  "publisher": "tether",
+  "version": "0.0.1",
+  "private": true,
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "tether.search",
+        "title": "Search sessions",
+        "category": "Tether"
+      }
+    ],
+    "configuration": {
+      "title": "Tether",
+      "properties": {
+        "tether.daemonUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:7433",
+          "description": "URL of the Tether daemon."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "watch": "tsc -p . --watch"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "@types/vscode": "1.95.0",
+    "typescript": "7.0.2"
+  }
+}
