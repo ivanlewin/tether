@@ -373,6 +373,13 @@ Tested in the sandbox:
 
 Design:
 
+- The voice work already has this runner: `ClaudeRun` in `claude.ts` (streaming input,
+  `canUseTool` → asks, interrupt, busy/idle, child env without `CLAUDE_CODE_ENTRYPOINT`). Phase 2
+  does not write a second one. `runner.ts` keeps one `ClaudeRun` per session the daemon holds,
+  turns its events into the phone's events, and takes the lock in `lock.ts` first. Voice and the
+  phone both go through `runner.ts`, so they cannot hold one session twice. A change that
+  `claude.ts` needs (for example `includePartialMessages` for live text) is agreed with the voice
+  work first.
 - One runner per session the daemon holds. It starts on the first prompt (`resume: id`, `cwd` = the
   session's `cwd`), with `settingSources` default (user, project, local, so the person's allow rules
   and `defaultMode` apply), `systemPrompt: {type: "preset", preset: "claude_code"}`, and
@@ -554,8 +561,8 @@ Each slice is tested against a sandbox (`TETHER_CLAUDE_HOME` and `CLAUDE_CONFIG_
 6. New session in a folder.
 7. Notifications and `caffeinate`.
 
-New dependencies (pnpm): `@anthropic-ai/claude-agent-sdk` (slice 3), and a QR code package for
-`tether pair` (slice 1).
+New dependency (pnpm): a QR code package for `tether pair` (slice 1).
+`@anthropic-ai/claude-agent-sdk` is already in `packages/daemon` (added by the voice work).
 
 ## Later
 
