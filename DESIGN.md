@@ -27,7 +27,7 @@ not the official panel. We chose A for remote and voice, plus B as a "take it wi
  iPhone (SwiftUI) ◄── Tailscale ──► Daemon on the Mac (Node 24, TypeScript, no build step)
    └─ WebRTC ─► OpenAI Realtime       • Indexer: ~/.claude/projects/**/*.jsonl → SQLite FTS5
                                       • Session runner (phase 2): Claude Agent SDK
-                                      • HTTP API (+ WebSocket in phase 2)
+                                      • HTTP API (+ SSE and a token-auth listener in phase 2)
                                     ▲
  VS Code extension ─────────────────┘  search panel; opens a hit in the official Claude Code panel
 ```
@@ -45,9 +45,10 @@ not the official panel. We chose A for remote and voice, plus B as a "take it wi
 - The project folder slug is the session's **first** `cwd` with every non-alphanumeric character
   replaced by `-`. A session that `cd`s keeps its first folder; that is what `sessions.cwd` holds.
 - Each live Claude Code process writes `~/.claude/sessions/<pid>.json`: `sessionId`, `cwd`,
-  `status` (`idle`/`busy`), `kind`, `entrypoint`, and `messagingSocketPath` (the peer socket that
-  sessions use to message each other). Tether reads it to refuse moving a running session; phase 2
-  can use the socket to reach a live VS Code session instead of resuming it.
+  `status` (`idle`/`busy`/`waiting` + `waitingFor`), `kind`, `entrypoint`, `bridgeSessionId` (when
+  Remote Control is on), and `messagingSocketPath` (the peer socket that sessions use to message
+  each other). Tether reads it to refuse moving a running session. The peer socket cannot drive a
+  session: see "Phase 2 findings", question 2.
 - Codex writes `rate_limits` (5 h and weekly `used_percent`, `resets_at`) into its rollout JSONL.
   Claude Code keeps no usage figures on disk; the panel's numbers come from the API.
 
@@ -230,29 +231,308 @@ the WebRTC voice call, the context menus and the + button in a real VS Code wind
   today: `test-reportes`, `endless.messaging` and two old Orca worktrees.
 - The voice tools only read; acting needs the phase-2 session runner.
 
-## Phase 2 plan (iPhone remote)
+## Phase 2 findings (2026-11-27)
 
-There is no spec yet. Step 1 is to investigate, write the answers and a spec (API, events, lock
-states, screens) here, and get an OK before building:
+Evidence: the docs at code.claude.com (Remote Control, Agent SDK sessions, permissions, TypeScript
+reference), the strings of the installed Claude Code 2.1.332 binary, the VS Code extension
+2.1.332, and one experiment with Agent SDK 0.3.330 in a sandbox (`CLAUDE_CONFIG_DIR` in the
+scratchpad, model Haiku).
 
-1. Does Claude Code's own Remote Control (or claude.ai/code) already control a local session from
-   the phone? If yes, what must Tether still do?
-2. The lock: how does the daemon know that a session is open in VS Code or a terminal (`live.ts`)?
-   On handoff: ask the open one to stop, refuse, or something else? Can `messagingSocketPath` send
-   a prompt to a live session without a resume? Find its protocol first.
-3. Session runner: resume by session id in the session's cwd with the Agent SDK
-   (`@anthropic-ai/claude-agent-sdk`); stream events to the phone; send permission requests
-   (`canUseTool`) to the phone; what happens when the phone disconnects.
-4. Transport and auth: WebSocket (or SSE) over Tailscale (tailnet interface or `tailscale serve`).
-   Keep the 127.0.0.1 API and the Host check. Real auth: a paired device token in the iOS Keychain.
-5. The app (SwiftUI): session list grouped like the sidebar, a live session view, a composer,
-   permission prompts, a new session in a folder, notifications (idle, permission), and what the
-   phone needs when the Mac sleeps. Leave room for voice later.
+### 1. Does Remote Control already cover the phone?
 
-Step 2: thin vertical slices (list → read live → prompt an idle daemon-owned session → permission
-prompts → handoff from VS Code → notifications), each tested against a sandbox
-(`TETHER_CLAUDE_HOME`, `TETHER_DB`, `TETHER_PORT`). Ask before costs: Apple developer account,
-TestFlight, paid Tailscale features.
+For a session that is **open and has Remote Control on**: yes, almost all of it. `/remote-control`
+(or `/rc`) in the VS Code panel, `claude --remote-control`, or the setting "Enable Remote Control
+for all sessions" (`remoteControlAtStartup`) connects the local process to claude.ai/code and the
+Claude iOS app. From the phone you can read the live conversation, send prompts and images, answer
+permission prompts and `AskUserQuestion`, change model and effort, and stop subagents. The VS Code
+panel and the phone stay in sync, so no lock is necessary. Push notifications come to the Claude
+app ("Push when actions required", "Push when Claude decides"). It reconnects after the Mac wakes.
+The process makes only outbound HTTPS; the transcript is stored on Anthropic's servers. It needs a
+claude.ai subscription. This Mac used it before (`remoteControlSpawnMode` in `~/.claude.json`).
+
+What Remote Control does not do, so Tether must do it:
+
+- **Continue a session that is not running.** Remote Control shows only processes that are running
+  now. `claude remote-control --session-id` brings back only a server session, from the Mac, within
+  about 4 hours. Tether can resume any of the sessions on disk from the phone.
+- **Start a session in any folder from the phone.** A `claude remote-control` server serves one
+  folder (or worktrees of it), and someone must start it on the Mac first.
+- **Find sessions.** No search across all sessions, no repo → checkout grouping, no Tether archive.
+- **Keep running when VS Code quits.** A Remote Control session goes offline when its host process
+  ends. A daemon session runs under launchd.
+- **Voice that acts (phase 3).** Remote Control has no public API for another app. The
+  `@anthropic-ai/claude-agent-sdk/bridge` export (`attachBridgeSession`) is marked alpha, with no
+  stability promise. A voice dispatcher that sends prompts and answers permission requests needs a
+  session that Tether controls.
+
+Consequence for the design: Tether does not copy the Remote Control features for sessions that are
+open in VS Code with Remote Control on. The app shows "Remote Control on" for such a session
+(`bridgeSessionId` in its pid file) and opens it in the Claude app. Tether's own runner is for the
+rest: closed sessions, new sessions, sessions handed off from the Mac, and voice. See "Decision
+needed" in the spec.
+
+### 2. The lock, the handoff, and the peer socket
+
+**How the daemon knows that a session is open.** `~/.claude/sessions/<pid>.json` (live.ts) is
+correct and enough. Each process writes it, for VS Code (`entrypoint: claude-vscode`), the CLI
+(`cli`) and Agent SDK hosts (`sdk-ts`). The experiment showed that an SDK process also writes one,
+and that it inherits `CLAUDE_CODE_ENTRYPOINT` from its parent: the daemon must remove that variable
+from the child's env, or its own sessions look like VS Code sessions. The file also has `status`
+`waiting` with `waitingFor` (seen in the binary's code, not yet seen on disk), so Tether can tell
+"waits for a permission answer in VS Code".
+
+**Two writers break a session (tested).** Two SDK processes resumed the same session and each sent
+one prompt. Both appended to the same JSONL. The transcript now has two leaves: process B did not
+know what process C was told, and a later resume continued B's branch only. C's turn was lost with
+no error. So the lock is necessary, and the rule is: at most one process writes a session.
+
+**The VS Code panel is an Agent SDK host.** The extension runs the same `claude` binary over
+stream-json with `--permission-prompt-tool=stdio`, one process per panel. Closing the panel
+disposes it (`retireComms`); that this ends the process is likely but not yet tested.
+
+**The peer socket (`messagingSocketPath`) cannot drive a session.** Its protocol, from the binary:
+
+- A Unix socket at `/tmp/cc-socks/<pid>.sock` (folder 0700, socket 0600). Newline-delimited JSON,
+  one frame per line, at most a fixed line length, and the first line must arrive within 30 s.
+- The first frame is an auth frame with a token. The receiver checks it against its active tokens,
+  which come from the `~/.claude/sessions/<pid>.<hash>.key` files that peers publish. A connection
+  that does not authenticate is closed.
+- Frames: `{type: "user", message: {content}, from, msg_id, priority: "now"|"next"|"later",
+  session_id?}` and `{type: "control", action}` with the actions `rename`, `notify_when_idle`,
+  `peer_idle_notice`, `peer_message_status`, `yield_artifact_replies`, `unyield_artifact_replies`,
+  `artifact_replies_yielded`.
+- A `user` frame does **not** become the person's prompt. The receiver queues it as a meta message
+  with origin `peer`, slash commands off, wrapped as `<cross-session-message from="…">`. The model
+  is told that it comes from another agent, not from the person, and a policy can hold or refuse
+  it. This is the documented cross-session messaging feature (SendMessage), not a remote control.
+- There is no action to interrupt, stop or close a session.
+
+So Tether does not use the peer socket. It is an internal protocol that can change in any release,
+and it cannot do what the handoff needs.
+
+**Handoff, Mac → phone ("Take it with me").** The phone asks for a session that a VS Code or CLI
+process holds:
+
+- If the process is **idle**: the daemon asks the Tether extension in VS Code to close that
+  session's Claude Code tab (`vscode.window.tabGroups.close`). When the pid file is gone, the
+  daemon takes the lock and resumes. If no Tether extension answers in 5 s (a terminal session, or
+  VS Code is closed), the phone offers "End the process on the Mac" (SIGTERM to that pid), with a
+  warning. The person must confirm.
+- If the process is **busy** or **waiting**: the daemon refuses to take it now. The phone offers
+  "Take it when it is idle": the daemon watches the pid file and takes the session at the next
+  idle. Tether never interrupts a turn in VS Code (there is no safe way to do it from outside).
+- If the session has Remote Control on: the phone offers "Open in the Claude app" first, because
+  that needs no handoff.
+
+**Handoff, phone → Mac ("Bring it back").** In the Tether sidebar the session shows "on phone".
+A click asks the daemon to release it: when idle, the daemon closes its SDK query; when busy, the
+extension asks "Interrupt it, or open it when this turn ends?". Then the extension runs
+`claude-vscode.editor.open(id)`. The phone can also release it ("Hand back to the Mac").
+
+**Conflict.** The official panel can open a session from its own history list, and Tether cannot
+stop that. The daemon watches `~/.claude/sessions/`; when a second process appears for a session
+that the daemon holds, the daemon stops sending prompts, closes its own query at the end of the
+current turn, and tells the phone and VS Code. Rule: the person at the Mac wins.
+
+### 3. Session runner (Agent SDK)
+
+Tested in the sandbox:
+
+- `query({prompt: AsyncIterable<SDKUserMessage>, options: {resume: id, cwd}})` continues the same
+  session id and appends to the same JSONL file (`forkSession` would make a new id). Streaming
+  input keeps one process open for many prompts; `interrupt()`, `setPermissionMode()` and
+  `setModel()` work only in this mode.
+- `canUseTool(toolName, input, {signal, suggestions, …})` was called for `Write` and waited 15 s for
+  an answer with no problem. The docs say that permission prompts stay open until answered.
+  `suggestions` carried `{type: "setMode", mode: "acceptEdits"}`, which becomes "Allow always".
+- A sandbox can use the real login without a copy of the credentials: `CLAUDE_CONFIG_DIR=<sandbox>`
+  with `CLAUDE_SECURESTORAGE_CONFIG_DIR=""` (an empty value means the default Keychain item).
+
+Design:
+
+- One runner per session the daemon holds. It starts on the first prompt (`resume: id`, `cwd` = the
+  session's `cwd`), with `settingSources` default (user, project, local, so the person's allow rules
+  and `defaultMode` apply), `systemPrompt: {type: "preset", preset: "claude_code"}`, and
+  `includePartialMessages: true` for live text. It uses the installed `claude` (`~/.local/bin/claude`,
+  resolved at each start) through `pathToClaudeCodeExecutable`, so it is the same version as VS Code.
+  In a test, `CLAUDE_CONFIG_DIR` = `TETHER_CLAUDE_HOME`.
+- `canUseTool` puts a permission request in the session's state, sends a `permission_request`
+  event, and waits. `AskUserQuestion` arrives the same way; the answer goes back in `updatedInput`.
+- **The phone disconnects:** nothing stops. The runner does not depend on a connection. Events stay
+  in a ring buffer per session (and the JSONL has everything), so the phone gets what it missed
+  when it reconnects (`since=<seq>`). A permission request waits until someone answers it. There is
+  no timeout by default; a setting can deny after N hours with the message "No answer from the
+  phone".
+- An idle runner closes after 30 minutes, which frees the lock. The next prompt resumes again.
+- A daemon restart kills its runners (they are child processes). A turn in progress stops, and a
+  pending permission request is lost. The JSONL stays correct.
+
+### 4. Transport and auth
+
+- Tailscale is **not installed** on this Mac yet. The Personal plan is free. `tailscale serve` and
+  HTTPS certificates are free too, but they put the machine name and the tailnet name in public
+  Certificate Transparency logs.
+- **Recommended:** a second listener on `127.0.0.1:7434` that serves only the remote API (`/v1/…`),
+  and `tailscale serve --bg --https=443 http://127.0.0.1:7434`. The phone gets a real certificate
+  (`https://<mac>.<tailnet>.ts.net`), so iOS App Transport Security needs no exception. Nothing
+  listens on the tailnet interface directly, and the 7433 API does not change.
+- **Auth:** every `/v1` request on 7434 needs `Authorization: Bearer <device token>`. Without it:
+  401, even from the tailnet. The Host check stays on both listeners: 7433 accepts only
+  `127.0.0.1:7433` / `localhost:7433`; 7434 accepts only the tailnet name (and `127.0.0.1:7434` for
+  tests). The bearer token is the real protection on 7434, because a browser never adds it by
+  itself; the Host check is a second layer. If `tailscale serve` changes the Host header, step 2
+  finds out and records it here.
+- **Pairing:** `tether pair` shows a QR code in the terminal: `{url, code}`, where the code is
+  one-time, valid 5 minutes, at most 5 tries. The app sends `POST /v1/pair {code, device_name}` and
+  gets a 32-byte random token. The daemon keeps only its SHA-256 in a `devices` table (created
+  like `archive`, so an index rebuild keeps it). The app keeps the token in the Keychain
+  (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`). `tether devices` lists the devices;
+  `tether unpair <name>` revokes one.
+- **Stream: SSE plus POST, not WebSocket.** Events go from the daemon to the phone as
+  Server-Sent Events, with a sequence number as the event id; commands go as POST. Why: it needs
+  no new dependency (Node 24 has no WebSocket server; `node:http` streams SSE), the phone
+  disconnects often and SSE resumes with `since=<seq>`, each command gets its own HTTP status, and
+  it passes through `tailscale serve` with no special setup. Voice later talks to OpenAI over WebRTC
+  and calls the daemon with POST, so SSE does not block it.
+
+### 5. The iPhone app
+
+- SwiftUI, iOS 26 or later, no third-party packages. Xcode 27.2 is installed, but Xcode has **no
+  signing identity**. A free Apple ID can install the app on your own iPhone, but the app expires
+  after 7 days and cannot receive push notifications. Push (APNs) needs the Apple Developer Program
+  (99 USD per year). This is a cost decision for you; see the questions below.
+- **When the Mac sleeps:** this Mac is a laptop, on battery, with `sleep 1` (minutes). When it
+  sleeps, the daemon and every session stop, and the phone cannot reach it (Tailscale cannot wake
+  it, `womp 0`). The daemon runs `caffeinate -i -w <daemon pid>` while one of its sessions is busy
+  or waits for a permission answer. This prevents idle sleep, but not sleep when the lid closes on
+  battery. The app keeps the last session list and transcripts on the phone and shows "Mac not
+  reachable since 14:02".
+
+## Phase 2 spec
+
+### Decision needed
+
+Remote Control already controls open sessions from the Claude app (finding 1). Two ways forward:
+
+- **A (recommended, the current decision with less scope):** Tether's own runner, API and app, as
+  decided, because voice that acts needs a session that Tether controls. Tether does not copy Remote
+  Control for sessions that are open in VS Code with it on: the app links to the Claude app for
+  those.
+- **B (smaller):** no live view in Tether's app. The app only finds sessions and starts or resumes
+  them on the Mac (daemon runner with Remote Control on), then opens them in the Claude app. Voice
+  that acts is not possible in this option. Untested: whether an SDK host honours
+  `remoteControlAtStartup`.
+
+The rest of this spec is option A.
+
+### Lock states
+
+The daemon computes one state per session from its own runners and `~/.claude/sessions/*.json`:
+
+| State       | Means                                                       | Phone can                       |
+| ----------- | ----------------------------------------------------------- | ------------------------------- |
+| `free`      | No process holds it                                         | read, send a prompt (→ `tether`) |
+| `local`     | A VS Code or CLI process holds it (`where`: `vscode`/`cli`, `rc`: true/false) | read; take it; open in Claude app if `rc` |
+| `taking`    | Handoff to the daemon waits (for idle, or for the tab to close) | read; cancel                |
+| `tether`    | The daemon's runner holds it                                | read, prompt, interrupt, answer |
+| `releasing` | The daemon closes its runner (at the end of the turn)       | read                            |
+| `conflict`  | A second process opened it while the daemon held it         | read; the daemon stops sending  |
+
+Activity, apart from the lock: `idle`, `busy`, `waiting` (a permission request or a question is
+open), `offline` (no process).
+
+### API (remote listener, `/v1`, bearer token)
+
+The local listener serves the same `/v1` routes for the VS Code extension, with its own rules
+(Host check, `x-tether: 1` on POST, no token). The code lives in new files (`remote.ts`, `runner.ts`,
+`lock.ts`, `devices.ts`); `server.ts` gets one small block that hands `/v1` to `remote.ts`.
+
+| Route                                        | Does                                                                |
+| -------------------------------------------- | ------------------------------------------------------------------- |
+| `POST /v1/pair`                              | `{code, device_name}` → `{token, device_id}`. The only route without a token |
+| `GET /v1/groups?q=`                          | like `/groups`, each session with `lock`, `activity`, `where`, `rc` |
+| `GET /v1/search?q=`                          | like `/search`                                                      |
+| `GET /v1/folders`                            | folders for a new session: repos and worktrees from `dirs`, recent cwds |
+| `GET /v1/sessions/:id`                       | summary, `lock`, `activity`, open requests, latest `seq`            |
+| `GET /v1/sessions/:id/messages?after_id=&limit=` | indexed messages (text, tool calls as short rows)              |
+| `GET /v1/sessions/:id/stream?since=`         | SSE: events of one session (below)                                   |
+| `GET /v1/events?since=`                      | SSE: events for the list (`session`, `request`, `idle`) of all sessions |
+| `POST /v1/sessions`                          | `{cwd, prompt, permission_mode?, model?}` → new session (`tether`), `{id}` |
+| `POST /v1/sessions/:id/prompt`               | `{text, client_id}`. `free` → resume; `tether` → send (queued if busy); `local` → 409 `held_local` |
+| `POST /v1/sessions/:id/interrupt`            | stops the current turn of a `tether` session                         |
+| `POST /v1/sessions/:id/requests/:rid`        | `{decision: allow\|deny, message?, suggestion?, answers?}`          |
+| `POST /v1/sessions/:id/mode`                 | `{permission_mode}`                                                 |
+| `POST /v1/sessions/:id/take`                 | `{when: now\|idle, force?}` → `taking`/`tether`; 409 `busy` with `when: now` |
+| `POST /v1/sessions/:id/release`              | `{open_on_mac?}` → `releasing` → `free`                              |
+| `POST /v1/push`                              | `{apns_token, environment}` (only with push)                         |
+| later: `POST /v1/voice/session`, `/v1/voice/tool` | the voice routes, for the native app                           |
+
+`client_id` (a UUID from the phone) makes a repeated POST safe after a network error. Errors are
+`{error: code, message}`, as in the local API.
+
+### Events
+
+Each SSE event has `id: <seq>` and one JSON object. Tether sends its own small shapes, not raw SDK
+messages, because those are large and change often.
+
+| Event                 | Fields                                                                    |
+| --------------------- | ------------------------------------------------------------------------- |
+| `message`             | `uuid, role, kind (text\|tool_use\|tool_result), text, tool?: {name, summary}, ts` |
+| `delta`               | `uuid, text`: live text of the current reply (`tether` sessions only)      |
+| `activity`            | `activity, waiting_for?`                                                  |
+| `lock`                | `lock, where?, rc?`                                                       |
+| `request`             | `rid, kind (permission\|question), tool, summary, input (cut), suggestions, questions?` |
+| `request_done`        | `rid, decision, by (phone\|mac\|interrupt\|timeout)`                      |
+| `result`              | `subtype, duration_ms, num_turns`                                         |
+| `error`               | `message`                                                                 |
+
+For a `local` or `free` session, `message` events come from the JSONL watcher (the index), so
+reading a VS Code session live works with no runner. On reconnect, a `since` that is older than the
+ring buffer gets `reset`, and the app loads `/messages` again.
+
+### Screens
+
+1. **Pair:** scan the QR code from `tether pair`, or paste the code. Shows the Mac name.
+2. **Sessions:** repo → checkout → session, like the sidebar. A "Needs you" section on top
+   (open requests, `tether` sessions that became idle). A dot per session: busy, waiting, idle,
+   and where (Mac, phone, Remote Control). Search field (FTS). Archived section collapsed. A
+   "Mac not reachable" banner with the cached list.
+3. **Session:** the transcript (text; tool calls as one-line rows that expand; code blocks), live
+   text, a status bar (activity and lock), the composer, Stop while busy, a mode menu (default,
+   acceptEdits, plan). When `local`: the composer is off, with "Take it with me" (and "Open in
+   Claude app" when `rc`).
+4. **Permission sheet:** tool and summary (the Bash command; for Edit, the file and a diff),
+   "Allow once", "Allow always" (from `suggestions`), "Deny" with an optional message.
+   `AskUserQuestion` shows its options.
+5. **New session:** pick a folder (repos, worktrees, recent), type the first prompt, pick a mode.
+6. **Settings:** the Mac, this device's name, unpair, notification switches.
+
+### Notifications (only with the Apple Developer Program)
+
+The daemon sends APNs itself (HTTP/2 to `api.push.apple.com` with a `.p8` key that it keeps in the
+Keychain, saved like the OpenAI key), so there is no extra server. It sends when a `tether` session
+asks for a permission answer or a question, and when a `tether` session becomes idle after a turn.
+"Allow" and "Deny" work from the notification (Allow needs Face ID). Optional: when a VS Code session
+changes to `waiting`. The text is short (session title and tool summary), because it goes through
+Apple. Without the program, the app can only notify while it is open.
+
+### Slices for step 2
+
+Each slice is tested against a sandbox (`TETHER_CLAUDE_HOME` and `CLAUDE_CONFIG_DIR` on a copy,
+`CLAUDE_SECURESTORAGE_CONFIG_DIR=""`, `TETHER_DB`, `TETHER_PORT`, a remote port) before the next.
+
+1. Remote listener, pairing, token auth, `/v1/groups` with lock state; the app pairs and shows the
+   list (simulator, then the iPhone over Tailscale).
+2. Read live: `/v1/sessions/:id/stream` from the watcher; the session screen.
+3. Runner: a prompt to a `free` session; live text; idle close; lock checks.
+4. Permission requests, questions, interrupt, mode.
+5. Handoff: take from VS Code (tab close, SIGTERM fallback, take when idle), bring it back,
+   conflict.
+6. New session in a folder.
+7. Notifications and `caffeinate`.
+
+New dependencies (pnpm): `@anthropic-ai/claude-agent-sdk` (slice 3), and a QR code package for
+`tether pair` (slice 1).
 
 ## Later
 
@@ -262,6 +542,8 @@ TestFlight, paid Tailscale features.
 
 ## Open questions
 
-- Phase 2: how does the daemon know that a session is open in the official panel (the lock)?
-- Phase 2: does Claude Code's own Remote Control already cover the phone part?
+- Phase 2: option A or B (see "Decision needed"); Apple Developer Program; Tailscale HTTPS names in
+  public certificate logs; may the handoff end an idle VS Code process.
+- Phase 2: does closing the Claude Code tab end its process? Does `tailscale serve` keep the Host
+  header? Does an SDK host honour `remoteControlAtStartup`? (Step 2 tests these.)
 - Phase 3: iOS background audio with a locked screen (see `~/projects/talk/PLAN.md`).
