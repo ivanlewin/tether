@@ -26,6 +26,11 @@
       "tether": [
         {
           "type": "webview",
+          "id": "tether.usage",
+          "name": "Usage"
+        },
+        {
+          "type": "webview",
           "id": "tether.sessions",
           "name": "Sessions"
         }
@@ -49,6 +54,12 @@
         "category": "Tether",
         "icon": "$(list-filter)"
       },
+      {
+        "command": "tether.refreshUsage",
+        "title": "Refresh usage",
+        "category": "Tether",
+        "icon": "$(refresh)"
+      },
       { "command": "tether.openSession", "title": "Open" },
       { "command": "tether.openSessionInNewWindow", "title": "Open in new window" },
       { "command": "tether.moveSession", "title": "Move to another folder…" },
@@ -56,6 +67,11 @@
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "tether.refreshUsage",
+          "when": "view == tether.usage",
+          "group": "navigation"
+        },
         {
           "command": "tether.sortGroups",
           "when": "view == tether.sessions",

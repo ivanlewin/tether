@@ -2,6 +2,7 @@
 // See ../../DESIGN.md.
 import * as vscode from "vscode";
 import { SidebarProvider, type SortMode } from "./sidebar";
+import { UsageProvider } from "./usage";
 import { consumePending, openSession, moveSessionTo, tilde, DaemonError, type Session } from "./sessions";
 
 // What VS Code passes to a webview/context menu command: the row's data-vscode-context.
@@ -9,6 +10,7 @@ type RowContext = { sessionId?: string };
 
 export function activate(context: vscode.ExtensionContext) {
   const sidebar = new SidebarProvider(context, (s) => void openSession(context, s));
+  const usage = new UsageProvider(context);
   const sessionOf = (arg: RowContext | undefined): Session | undefined =>
     arg?.sessionId ? sidebar.sessions.get(arg.sessionId) : undefined;
 
@@ -16,7 +18,9 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.window.registerWebviewViewProvider(SidebarProvider.viewId, sidebar, {
       webviewOptions: { retainContextWhenHidden: true },
     }),
+    vscode.window.registerWebviewViewProvider(UsageProvider.viewId, usage),
     vscode.commands.registerCommand("tether.refresh", () => sidebar.refresh()),
+    vscode.commands.registerCommand("tether.refreshUsage", () => usage.load(true)),
     vscode.commands.registerCommand("tether.search", async () => {
       await vscode.commands.executeCommand(`${SidebarProvider.viewId}.focus`);
       sidebar.focusSearch();
