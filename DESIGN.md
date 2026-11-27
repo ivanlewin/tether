@@ -9,9 +9,9 @@ control sessions remotely, and talk to them by voice.
 | ----------------- | ------------------------------------------------------------------------------------------ |
 | Session ownership | Daemon owns remote sessions (Claude Agent SDK) + a "take it with me" resume handoff, with a lock |
 | Agents in v1      | Claude Code only. Codex later.                                                             |
-| Build order       | 1. daemon + search → 3a. voice on the Mac (read-only) → 2. iOS remote control → 3b. voice that acts |
+| Build order       | 1. daemon + search → 3. voice on the Mac (talks to Claude Code) → 2. iOS remote control → voice in the iOS app |
 | Network (phase 2) | Tailscale (private, no server)                                                             |
-| Voice (phase 3)   | OpenAI Realtime over WebRTC; a dispatcher with tools, not a coder. First a web page on the Mac, later the native app |
+| Voice (phase 3)   | Like ChatGPT voice, but the agent is Claude Code: GPT-Live (client delegation) is only the voice; every task goes to Claude Code. A web page on the Mac first, later the iOS app |
 | Repository        | `~/projects/tether`, `github.com/ivanlewin/tether` (private)                               |
 | Usage figures     | Read them the way Orca reads them (Orca is MIT)                                            |
 
@@ -25,7 +25,7 @@ not the official panel. We chose A for remote and voice, plus B as a "take it wi
 
 ```
  iPhone (SwiftUI) ◄── Tailscale ──► Daemon on the Mac (Node 24, TypeScript, no build step)
-   └─ WebRTC ─► OpenAI Realtime       • Indexer: ~/.claude/projects/**/*.jsonl → SQLite FTS5
+   └─ WebRTC ─► OpenAI GPT-Live       • Indexer: ~/.claude/projects/**/*.jsonl → SQLite FTS5
                                       • Session runner (phase 2): Claude Agent SDK
                                       • HTTP API (+ SSE and a token-auth listener in phase 2)
                                     ▲
@@ -159,13 +159,17 @@ web form cannot write.
 | `GET /groups?q=`               | `{groups, archived}`: repos, subgroups, sessions              |
 | `GET /resolve?cwd=`            | `{repo_root, worktree, branch}` for a folder                  |
 | `GET /usage?refresh=1`         | Claude and Codex limits                                       |
-| `GET /voice`                   | the voice page                                                |
+| `GET /voice?cwd=&session=`     | the voice page                                                |
+| `GET /talk/targets`            | folders that exist, with their recent sessions (`running`)    |
+| `GET /talk/:id/events`         | SSE: Claude Code's side of a voice conversation               |
 | `POST /sessions/:id/move`      | `{cwd}`; 409 when the session runs                            |
 | `POST /sessions/:id/trash`     | 409 when the session runs                                     |
 | `POST /sessions/:id/rename`    | `{title}`                                                     |
 | `POST /archive`                | `{ids, archived}`                                             |
-| `POST /voice/session`          | a short-lived OpenAI client secret; 409 `no_key`              |
-| `POST /voice/tool`             | `{name, arguments}`; tool errors come back as `{error}`, 200  |
+| `POST /talk`                   | `{sdp, cwd, resume?, title?}` → `{talk_id, live_id, sdp}`; 409 `no_key` |
+| `POST /talk/:id/answer`        | `{ask_id, allow}`: a permission answer from the page          |
+| `POST /talk/:id/interrupt`     | stops Claude Code's current turn                              |
+| `POST /talk/:id/close`         | ends the voice session; a running turn finishes               |
 
 ## VS Code extension
 
@@ -181,42 +185,60 @@ web form cannot write.
 - The Usage view polls every 60 s while it is visible; the status bar item shows the 5-hour figures
   and opens the view.
 - The sessions list refreshes when the view becomes visible or on Refresh; there is no push yet.
-- The mic button opens `/voice` in the browser (`openExternal`).
+- The mic button opens `/voice?cwd=<workspace folder>` in the browser (`openExternal`); "Continue
+  by voice" on a session adds `&session=<id>`.
 
 ## Voice
 
-A web page served by the daemon at `http://127.0.0.1:7433/voice` (a browser, because VS Code
-webviews cannot use the microphone; localhost is a secure context, so `getUserMedia` works).
+Voice like ChatGPT's (talk naturally, interrupt at any time), but the agent is Claude Code. GPT-Live
+(OpenAI) is only the voice: it listens, takes turns and speaks. With **client delegation** it hands
+every real request to Tether, and Tether gives it to Claude Code.
 
 ```
- page ── POST /voice/session ─► daemon ── API key from Keychain ─► POST /v1/realtime/client_secrets
-  │  ◄── short-lived key ───────┘          (model, instructions, tools, semantic VAD, voice)
-  ├── WebRTC (SDP to /v1/realtime/calls, data channel "oai-events") ──► OpenAI Realtime
-  └── function_call in response.done ─► POST /voice/tool ─► index ─► function_call_output, response.create
+ browser ──WebRTC audio, data channel "oai-events" (transcripts)──► GPT-Live (gpt-live-1.1)
+   │  POST /talk {sdp, cwd, resume?} ─► daemon ── POST /v1/live/sessions {session, transport:{webrtc, sdp}}
+   │  ◄── SDP answer ─────────────────┘   └── WebSocket /v1/live/sessions/{id}/attach (sideband)
+   │                                          ├─ ◄ session.input_transcript.delta, session.delegation.created
+   │                                          └─ ► session.thinking.append (quiet) / session.commentary.append (spoken)
+   └── GET /talk/:id/events (SSE) ◄── talk.ts ◄──► claude.ts (Agent SDK query, streaming input)
 ```
 
-- The standard API key lives in the Keychain item `tether-openai` (label "Tether OpenAI API key";
-  `tether set-openai-key`); only the daemon reads it. The browser gets a short-lived client secret
-  (`ek_…`, valid 10 minutes).
-- `set-openai-key` reads the key itself (hidden input, or stdin) and sends
-  `add-generic-password` to `security -i` on stdin. `security`'s own `-w` prompt cuts input at 128
-  characters, and OpenAI project keys are longer (about 164).
-- The key needs only the **Realtime** (`/v1/realtime`) permission = Request. If the transcript shows
-  "(not heard clearly)", check if Audio is also needed.
-- Tools are read-only for now: `search_sessions` (prefers prompt and reply text over tool output),
-  `list_sessions` (`live` from `~/.claude/sessions/*.json`: busy or idle; or `recent`),
-  `read_session` (text messages, code replaced by `[code]`). Results are short, made to be spoken.
-- Model, voice and transcription model: `TETHER_VOICE_MODEL` (`gpt-realtime-2.1`), `TETHER_VOICE`
-  (`marin`), `TETHER_TRANSCRIBE_MODEL` (`gpt-transcribe`).
-- Every request must carry `Host: 127.0.0.1:7433` or `localhost:7433`, so a DNS-rebinding page
-  cannot read sessions or spend the key.
-- Next: tools that act (send a prompt, start a session, answer a permission request) need the
-  phase-2 session runner; the iPhone needs the native app for a locked screen.
+- `session.delegation.created` has no task text. `talk.ts` takes the person's words between the
+  last delegation and this one (`offset_ms` marks it; fragments that start later belong to the next
+  one), waits 500 ms for late fragments, and handles delegations one at a time.
+- Routing of the words: a pending permission request → allow on "yes / sí / dale…", otherwise deny
+  with the person's words as the message; a pending `AskUserQuestion` → the words are the answer;
+  "stop / para / cancel…" while busy → `interrupt()`; otherwise a new user message (queued while
+  Claude Code is busy; Claude Code reads queued messages together).
+- Back to the voice: tool steps as `thinking` at most every 4 s (so it can answer "what is it
+  doing?" without speaking unprompted); permission requests, questions and the final reply as
+  `commentary`, which GPT-Live speaks in its own words. Markdown is made speakable and cut to
+  1800 characters (the 500-token limit per append). The page shows the full reply.
+- Claude Code runs with the person's own login, settings, permission rules and default mode (no
+  `permissionMode` is passed, so it is what `claude -p` would use; "auto" here), the installed
+  `~/.local/bin/claude`, and a short "voice mode" addition to its system prompt (short spoken
+  summary first, no code in it). Its sessions are normal sessions in `~/.claude/projects`.
+- Lock: continuing a session that a live process holds is refused (two writers break a session,
+  see Phase 2 findings). Ending the conversation lets a running turn finish, then ends the process.
+- Coordination with phase 2: `claude.ts` is the voice's own runner. When phase 2's `runner.ts`
+  and `lock.ts` exist, voice should use them, so a voice session and a phone session cannot hold
+  the same session twice.
+- Tested end to end (2026-11-27) in headless Chrome with a recorded voice as a fake microphone
+  (`--use-file-for-fake-audio-capture` needs `--disable-features=AudioServiceOutOfProcess,AudioServiceSandbox`
+  to read the file): the request was transcribed, delegated, done by Claude Code, and spoken back
+  about 20 s after the start. Permission answers by voice, the word split between quick
+  delegations, and "stop" were tested with simulated GPT-Live events.
+- The key: Keychain item `tether-openai` (`tether set-openai-key`, which reads the key itself,
+  because `security`'s own prompt cuts input at 128 characters). It needs **Realtime** and **Live**
+  = Request. Without **Responses: Write**, GPT-Live cannot compact a long conversation and keeps
+  only the recent part (the page shows a notice).
+- Settings: `TETHER_LIVE_MODEL` (`gpt-live-1.1`), `TETHER_VOICE` (`marin`), `TETHER_CLAUDE_BIN`.
 
 ## Status (2026-11-27)
 
 Done: phase 1 (daemon, incremental index with a byte offset per file, search, sidebar, grouping,
-move, archive, trash, rename, new session, usage) and phase 3a (voice page, read-only tools). The
+move, archive, trash, rename, new session, usage) and phase 3 on the Mac (voice that talks to
+Claude Code). The
 index lives in `~/.tether/index.db`; a schema change (`SCHEMA_VERSION` in `db.ts`) rebuilds it on
 start, and keeps the `archive` table.
 
@@ -229,7 +251,8 @@ the WebRTC voice call, the context menus and the + button in a real VS Code wind
 - Tether's archive does not show in Claude's panel (see Archive).
 - A deleted folder's repo is a guess (see Grouping). Four deleted folders are their own groups
   today: `test-reportes`, `endless.messaging` and two old Orca worktrees.
-- The voice tools only read; acting needs the phase-2 session runner.
+- Voice: one conversation drives one Claude Code session; GPT-Live paraphrases Claude's replies;
+  the browser tab must stay open; no locked-screen use until the iOS app.
 
 ## Phase 2 findings (2026-11-27)
 
@@ -465,7 +488,7 @@ The local listener serves the same `/v1` routes for the VS Code extension, with 
 | `POST /v1/sessions/:id/take`                 | `{when: now\|idle, force?}` → `taking`/`tether`; 409 `busy` with `when: now` |
 | `POST /v1/sessions/:id/release`              | `{open_on_mac?}` → `releasing` → `free`                              |
 | `POST /v1/push`                              | `{apns_token, environment}` (only with push)                         |
-| later: `POST /v1/voice/session`, `/v1/voice/tool` | the voice routes, for the native app                           |
+| later: the voice routes (`/talk…`, see Voice)  | for the native app                                               |
 
 `client_id` (a UUID from the phone) makes a repeated POST safe after a network error. Errors are
 `{error: code, message}`, as in the local API.

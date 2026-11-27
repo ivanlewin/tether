@@ -40,8 +40,13 @@ launchctl kickstart -k gui/$(id -u)/dev.tether.daemon
 
 ## Voice
 
-Make an OpenAI API key (platform.openai.com/api-keys). Give it only **Realtime** (`/v1/realtime`) =
-Request; leave all other permissions on None. Then save it in the Keychain:
+Talk to Claude Code like you talk to ChatGPT's voice mode: you speak, Claude Code does the work,
+and a voice (OpenAI GPT-Live) tells you what it did. You can interrupt at any time, say "stop" to
+stop a task, and answer Claude Code's permission questions with "yes" or "no".
+
+Make an OpenAI API key (platform.openai.com/api-keys) with **Realtime** and **Live** = Request
+(optional: **Responses** = Write, so long conversations keep their full history). Leave the other
+permissions on None. Then save it in the Keychain:
 
 ```sh
 tether set-openai-key            # asks for the key with hidden input
@@ -49,9 +54,13 @@ pbpaste | tether set-openai-key  # or read it from the clipboard
 ```
 
 The key goes to the Keychain through `security`'s stdin, never on a command line. The command
-then tests the key with OpenAI. Push the mic button in the Sessions title bar, or open
-http://127.0.0.1:7433/voice in a browser. Realtime audio costs money per minute: stop the page when
-you do not use it.
+then tests the key with OpenAI.
+
+Push the mic button in the Sessions title bar (or right-click a session → Continue by voice). The
+page opens in the browser, because VS Code webviews cannot use the microphone. Choose the folder
+and a new or earlier session, then push Space. Claude Code runs with your own login, settings and
+permission rules; the session shows in the Claude Code panel afterwards. Voice audio costs money
+per minute: end the conversation when you do not use it.
 
 ## The sidebar
 

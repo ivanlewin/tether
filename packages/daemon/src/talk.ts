@@ -150,7 +150,8 @@ You may answer small talk and questions about this conversation yourself. Keep e
         }
         break;
       case "error":
-        this.emit({ type: "error", message: `GPT-Live: ${e.error?.message ?? "error"}` });
+        // The page shows GPT-Live's errors from its own data channel.
+        console.error(`talk ${this.id}: GPT-Live: ${e.error?.message ?? JSON.stringify(e)}`);
         break;
       case "session.closed":
         this.end(`The voice session ended (${e.reason ?? "closed"}).`);

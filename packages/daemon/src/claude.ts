@@ -68,7 +68,7 @@ export class ClaudeRun {
         canUseTool: this.canUseTool,
         // session_state_changed (running/idle) is the reliable "turn is over" signal; one result
         // can cover several queued messages.
-        env: { ...process.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" },
+        env: childEnv(),
       },
     });
     void this.read();
@@ -202,6 +202,14 @@ export class ClaudeRun {
       this.opts.onEvent({ type: "done", ok, text, error: ok ? undefined : m.subtype });
     }
   }
+}
+
+// The child inherits the daemon's environment, minus what would make it look like the Claude Code
+// that started the daemon (a test daemon run from a VS Code session has these).
+function childEnv(): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...process.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" };
+  for (const k of ["CLAUDE_CODE_ENTRYPOINT", "CLAUDECODE", "CLAUDE_CODE_SSE_PORT"]) delete env[k];
+  return env;
 }
 
 // A short, speakable description of a tool call.

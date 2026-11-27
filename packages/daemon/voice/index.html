@@ -307,6 +307,8 @@ function onClaude(e) {
     case "done": {
       const card = workCard();
       card.classList.add(e.ok ? "done" : "failed");
+      // The final text also came as a "text" step; the reply below shows it in full.
+      for (const li of card.querySelectorAll(".steps li.say")) if (e.text && e.text.startsWith(li.textContent)) li.remove();
       if (e.text) card.appendChild(renderReply(e.text));
       else if (!e.ok) card.appendChild(el("div", "reply", "Stopped: " + e.error));
       scrollDown();
@@ -328,7 +330,7 @@ function setState(s, text) {
   orb.title = on ? "End the conversation (Space)" : "Start (Space)";
   orb.setAttribute("aria-label", on ? "End the conversation" : "Start talking");
   muteBtn.disabled = s !== "on";
-  $("folder").disabled = $("session").disabled = on;
+  for (const id of ["folder", "session"]) if ($(id)) $(id).disabled = on;
 }
 setState("off");
 
@@ -389,7 +391,14 @@ function onLive(e) {
     case "session.output_transcript.delta": transcript("voice", e.delta, e.start_ms, e.end_ms); speaking = true; clearTimeout(onLive.t); onLive.t = setTimeout(() => (speaking = false), 1200); break;
     case "session.paused": $("state").textContent = "Standby — talk to wake it"; break;
     case "session.resumed": $("state").textContent = STATES.on; break;
-    case "error": note("GPT-Live: " + (e.error?.message || "error"), true); break;
+    case "error": {
+      const msg = e.error?.message || "error";
+      // A notice, not a failure: without "Responses: Write" on the key, GPT-Live cannot compact
+      // a long conversation and keeps only the recent part.
+      if (/compaction is disabled/i.test(msg)) note("Long conversations keep only recent history (the OpenAI key has no Responses: Write permission).");
+      else note("GPT-Live: " + msg, true);
+      break;
+    }
   }
 }
 
