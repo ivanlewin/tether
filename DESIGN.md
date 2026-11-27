@@ -9,9 +9,9 @@ control sessions remotely, and talk to them by voice.
 | ----------------- | ------------------------------------------------------------------------------------------ |
 | Session ownership | Daemon owns remote sessions (Claude Agent SDK) + a "take it with me" resume handoff, with a lock |
 | Agents in v1      | Claude Code only. Codex later.                                                             |
-| Build order       | 1. daemon + search → 2. iOS remote control → 3. voice                                      |
+| Build order       | 1. daemon + search → 3a. voice on the Mac (read-only) → 2. iOS remote control → 3b. voice that acts |
 | Network (phase 2) | Tailscale (private, no server)                                                             |
-| Voice (phase 3)   | OpenAI Realtime (`gpt-realtime`) over WebRTC from a native SwiftUI app; a dispatcher with tools, not a coder |
+| Voice (phase 3)   | OpenAI Realtime over WebRTC; a dispatcher with tools, not a coder. First a web page on the Mac, later the native app |
 
 ## Architecture
 
@@ -94,6 +94,30 @@ when this window does not have the folder.
 `POST /sessions/:id/move {cwd}` (header `x-tether: 1`) refuses a running session, writes the JSONL
 under the target's slug with only the `"cwd"` fields rewritten (byte-for-byte otherwise), moves the
 `<id>/` sidecar folder (subagents, tool results), and removes the original.
+
+## Voice
+
+A web page served by the daemon at `http://127.0.0.1:7433/voice` (a browser, because VS Code
+webviews cannot use the microphone; localhost is a secure context, so `getUserMedia` works).
+
+```
+ page ── POST /voice/session ─► daemon ── API key from Keychain ─► POST /v1/realtime/client_secrets
+  │  ◄── short-lived key ───────┘          (model, instructions, tools, semantic VAD, voice)
+  ├── WebRTC (SDP to /v1/realtime/calls, data channel "oai-events") ──► OpenAI Realtime
+  └── function_call in response.done ─► POST /voice/tool ─► index ─► function_call_output, response.create
+```
+
+- The standard API key lives in the Keychain item `tether-openai` (`tether set-openai-key`); only the
+  daemon reads it. The browser gets a short-lived client secret.
+- Tools are read-only for now: `search_sessions` (prefers prompt and reply text over tool output),
+  `list_sessions` (`live` from `~/.claude/sessions/*.json`: busy or idle; or `recent`),
+  `read_session` (text messages, code replaced by `[code]`). Results are short, made to be spoken.
+- Model, voice and transcription model: `TETHER_VOICE_MODEL` (`gpt-realtime-2.1`), `TETHER_VOICE`
+  (`marin`), `TETHER_TRANSCRIBE_MODEL` (`gpt-transcribe`).
+- Every request must carry `Host: 127.0.0.1:7433` or `localhost:7433`, so a DNS-rebinding page
+  cannot read sessions or spend the key.
+- Next: tools that act (send a prompt, start a session, answer a permission request) need the
+  phase-2 session runner; the iPhone needs the native app for a locked screen.
 
 ## Phase 1 (this phase)
 

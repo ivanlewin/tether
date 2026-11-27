@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// tether index | search <query> | serve | install-agent | uninstall-agent
+// tether index | search <query> | serve | install-agent | uninstall-agent | set-openai-key
 import { installAgent, uninstallAgent } from "./agent.ts";
 import { openDb } from "./db.ts";
 import { indexAll } from "./indexer.ts";
 import { search } from "./search.ts";
 import { startServer, startWatcher, DEFAULT_PORT } from "./server.ts";
+import { mintClientSecret, saveKeyInteractively } from "./voice.ts";
 
 const [cmd, ...rest] = process.argv.slice(2);
 const db = openDb(process.env.TETHER_DB);
@@ -42,7 +43,18 @@ switch (cmd) {
     uninstallAgent();
     break;
   }
+  case "set-openai-key": {
+    if (!(await saveKeyInteractively())) process.exit(1);
+    try {
+      const s = await mintClientSecret();
+      console.log(`Saved. OpenAI accepted the key (${s.model}). Open http://127.0.0.1:${DEFAULT_PORT}/voice to talk.`);
+    } catch (e) {
+      console.error(`Saved, but the test failed: ${e instanceof Error ? e.message : String(e)}`);
+      process.exit(1);
+    }
+    break;
+  }
   default:
-    console.error("usage: tether index | search <query> | serve | install-agent | uninstall-agent");
+    console.error("usage: tether index | search <query> | serve | install-agent | uninstall-agent | set-openai-key");
     process.exit(1);
 }

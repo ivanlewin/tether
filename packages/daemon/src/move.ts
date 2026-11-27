@@ -1,15 +1,15 @@
 // Changes to a Claude Code session's files: rename, move to another folder, move to the Trash.
 // Claude Code files a session under ~/.claude/projects/<slug of its cwd>/.
 import type { DatabaseSync } from "node:sqlite";
-import { appendFileSync, closeSync, createReadStream, createWriteStream, existsSync, openSync, readSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, closeSync, createReadStream, createWriteStream, existsSync, openSync, readSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
 import { homedir } from "node:os";
 import { join, dirname, resolve } from "node:path";
-import { CLAUDE_HOME, CLAUDE_PROJECTS, indexFile } from "./indexer.ts";
+import { CLAUDE_PROJECTS, indexFile } from "./indexer.ts";
+import { runningPid } from "./live.ts";
 import { resolveRepos } from "./repo.ts";
 
-const RUNNING_DIR = join(CLAUDE_HOME, "sessions");
 const TRASH = process.env.TETHER_TRASH ?? join(homedir(), ".Trash");
 
 export class MoveError extends Error {
@@ -22,23 +22,6 @@ export class MoveError extends Error {
 
 export function projectSlug(cwd: string): string {
   return cwd.replace(/[^a-zA-Z0-9]/g, "-");
-}
-
-// Each live Claude Code process writes ~/.claude/sessions/<pid>.json with its sessionId.
-export function runningPid(session_id: string): number | null {
-  if (!existsSync(RUNNING_DIR)) return null;
-  for (const f of readdirSync(RUNNING_DIR)) {
-    if (!f.endsWith(".json")) continue;
-    try {
-      const s = JSON.parse(readFileSync(join(RUNNING_DIR, f), "utf8"));
-      if (s.sessionId !== session_id || typeof s.pid !== "number") continue;
-      process.kill(s.pid, 0);
-      return s.pid;
-    } catch {
-      // Unreadable file, or the process is gone.
-    }
-  }
-  return null;
 }
 
 const MAX_TITLE = 200;

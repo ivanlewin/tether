@@ -1,7 +1,7 @@
 // Local HTTP API and file watcher. Binds 127.0.0.1 only until phase 2 adds auth.
 import type { DatabaseSync } from "node:sqlite";
 import { createServer, type IncomingMessage } from "node:http";
-import { watch } from "node:fs";
+import { readFileSync, watch } from "node:fs";
 import { join } from "node:path";
 import { indexAll, indexFile, CLAUDE_PROJECTS } from "./indexer.ts";
 import { search, listSessions, sessionMessages } from "./search.ts";
@@ -10,6 +10,9 @@ import { resolveRepos, resolvePath } from "./repo.ts";
 import { moveSession, renameSession, trashSession, MoveError } from "./move.ts";
 import { setArchived } from "./archive.ts";
 import { getUsage } from "./usage.ts";
+import { mintClientSecret, runTool, VoiceError } from "./voice.ts";
+
+const VOICE_PAGE = new URL("../voice/index.html", import.meta.url);
 
 export const DEFAULT_PORT = 7433;
 
@@ -60,6 +63,10 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(body));
     };
+    // A web page that rebinds its own host name to 127.0.0.1 would pass the browser's same-origin
+    // checks, but it still sends its own name in Host.
+    const allowed = [`127.0.0.1:${port}`, `localhost:${port}`];
+    if (!allowed.includes(req.headers.host ?? "")) return send(403, { error: "forbidden_host" });
     try {
       if (req.method === "POST") {
         if (req.headers[WRITE_HEADER] !== "1") return send(403, { error: "forbidden" });
@@ -79,6 +86,32 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
           if (e instanceof MoveError) return send(409, { error: e.code, message: e.message });
           throw e;
         }
+        if (url.pathname === "/voice/session") {
+          try {
+            return send(200, await mintClientSecret());
+          } catch (e) {
+            if (e instanceof VoiceError) return send(e.code === "no_key" ? 409 : 502, { error: e.code, message: e.message });
+            throw e;
+          }
+        }
+        if (url.pathname === "/voice/tool") {
+          if (typeof body.name !== "string") return send(400, { error: "bad_request" });
+          let args: unknown = body.arguments;
+          if (typeof args === "string") {
+            try {
+              args = JSON.parse(args || "{}");
+            } catch {
+              return send(200, { error: "The arguments are not valid JSON." });
+            }
+          }
+          try {
+            return send(200, runTool(db, body.name, args));
+          } catch (e) {
+            // The model reads this and can recover, so it is a result, not an HTTP error.
+            if (e instanceof VoiceError) return send(200, { error: e.message });
+            throw e;
+          }
+        }
         if (url.pathname === "/archive") {
           const ids = Array.isArray(body.ids) ? body.ids.filter((x: unknown) => typeof x === "string") : [];
           if (!ids.length || typeof body.archived !== "boolean") return send(400, { error: "bad_request" });
@@ -88,6 +121,10 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
         return send(404, { error: "not_found" });
       }
       if (req.method !== "GET") return send(405, { error: "method_not_allowed" });
+      if (url.pathname === "/voice") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+        return res.end(readFileSync(VOICE_PAGE));
+      }
       if (url.pathname === "/usage") {
         return send(200, { providers: await getUsage(url.searchParams.get("refresh") === "1") });
       }
