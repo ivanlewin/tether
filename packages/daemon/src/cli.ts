@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// tether index | search <query> | serve
+// tether index | search <query> | serve | install-agent | uninstall-agent
+import { installAgent, uninstallAgent } from "./agent.ts";
 import { openDb } from "./db.ts";
 import { indexAll } from "./indexer.ts";
 import { search } from "./search.ts";
@@ -33,7 +34,15 @@ switch (cmd) {
     console.log(`tether listening on http://127.0.0.1:${port}`);
     break;
   }
+  case "install-agent": {
+    installAgent();
+    break;
+  }
+  case "uninstall-agent": {
+    uninstallAgent();
+    break;
+  }
   default:
-    console.error("usage: tether index | search <query> | serve");
+    console.error("usage: tether index | search <query> | serve | install-agent | uninstall-agent");
     process.exit(1);
 }
