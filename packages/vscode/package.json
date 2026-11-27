@@ -49,6 +49,12 @@
         "icon": "$(add)"
       },
       {
+        "command": "tether.voice",
+        "title": "Talk to Tether",
+        "category": "Tether",
+        "icon": "$(mic)"
+      },
+      {
         "command": "tether.refresh",
         "title": "Refresh",
         "category": "Tether",
@@ -117,6 +123,11 @@
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "tether.voice",
+          "when": "view == tether.sessions",
+          "group": "navigation@-1"
+        },
         {
           "command": "tether.refreshUsage",
           "when": "view == tether.usage",

@@ -3,7 +3,7 @@
 import * as vscode from "vscode";
 import { SidebarProvider, type SortMode } from "./sidebar";
 import { UsageProvider } from "./usage";
-import { consumePending, openSession, newSession, moveSessionTo, renameSession, trashSession, setArchived, tilde, DaemonError, type Session, type Result } from "./sessions";
+import { consumePending, daemonUrl, openSession, newSession, moveSessionTo, renameSession, trashSession, setArchived, tilde, DaemonError, type Session, type Result } from "./sessions";
 
 // What VS Code passes to a webview/context menu command: the element's data-vscode-context.
 type MenuContext = { sessionId?: string; groupKey?: string; subKey?: string; path?: string };
@@ -37,6 +37,8 @@ export function activate(context: vscode.ExtensionContext) {
     }),
     vscode.commands.registerCommand("tether.sortGroups", () => pickSort(sidebar)),
     cmd("tether.newSession", () => newSession(context)),
+    // The voice page runs in the browser: VS Code webviews cannot use the microphone.
+    cmd("tether.voice", () => vscode.env.openExternal(vscode.Uri.parse(daemonUrl() + "/voice"))),
     cmd("tether.newSessionHere", (arg) => newSession(context, arg.path)),
 
     cmd("tether.openSession", (arg) => {
