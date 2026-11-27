@@ -44,7 +44,12 @@ switch (cmd) {
     break;
   }
   case "set-openai-key": {
-    if (!(await saveKeyInteractively())) process.exit(1);
+    try {
+      if (!(await saveKeyInteractively())) process.exit(1);
+    } catch (e) {
+      console.error(e instanceof Error ? e.message : String(e));
+      process.exit(1);
+    }
     try {
       const s = await mintClientSecret();
       console.log(`Saved. OpenAI accepted the key (${s.model}). Open http://127.0.0.1:${DEFAULT_PORT}/voice to talk.`);

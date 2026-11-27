@@ -105,15 +105,63 @@ function readKey(): Promise<string | null> {
   });
 }
 
-// `security` prompts for the key itself when -w comes last, so the key never appears in a
-// command line or in the shell history.
-export function saveKeyInteractively(): Promise<boolean> {
-  console.log("Paste your OpenAI API key (from platform.openai.com/api-keys) when asked, then type it again.");
-  return new Promise((resolve) => {
-    const p = spawn("/usr/bin/security", ["add-generic-password", "-U", "-s", KEYCHAIN_SERVICE, "-a", account(), "-l", KEYCHAIN_LABEL, "-w"], {
-      stdio: "inherit",
-    });
+// The key goes to `security` on stdin (its interactive mode), never in a command line, where other
+// processes could see it. `security`'s own -w prompt cuts input at 128 characters, and OpenAI
+// project keys are longer, so Tether reads the key itself.
+export async function saveKeyInteractively(): Promise<boolean> {
+  const key = (await readSecret("OpenAI API key (input is hidden): ")).trim();
+  if (!/^sk-[A-Za-z0-9_-]{20,}$/.test(key)) {
+    console.error(`That does not look like an OpenAI API key (${key.length} characters). Nothing was saved.`);
+    return false;
+  }
+  const ok = await new Promise<boolean>((resolve) => {
+    const p = spawn("/usr/bin/security", ["-i"], { stdio: ["pipe", "ignore", "inherit"] });
     p.on("exit", (code) => resolve(code === 0));
+    p.stdin.end(`add-generic-password -U -s ${KEYCHAIN_SERVICE} -a "${account()}" -l "${KEYCHAIN_LABEL}" -w "${key}"\n`);
+  });
+  if (!ok || (await readKey()) !== key) {
+    console.error("The Keychain did not keep the key.");
+    return false;
+  }
+  console.log(`Saved ${key.length} characters in the Keychain item "${KEYCHAIN_LABEL}".`);
+  return true;
+}
+
+// Reads one line without echo. A pipe works too: pbpaste | tether set-openai-key
+function readSecret(prompt: string): Promise<string> {
+  const stdin = process.stdin;
+  if (!stdin.isTTY) {
+    return new Promise((resolve) => {
+      let s = "";
+      stdin.setEncoding("utf8");
+      stdin.on("data", (d) => (s += d)).on("end", () => resolve(s.split("\n")[0]));
+    });
+  }
+  process.stdout.write(prompt);
+  stdin.setRawMode(true);
+  stdin.setEncoding("utf8");
+  stdin.resume();
+  return new Promise((resolve, reject) => {
+    let buf = "";
+    const finish = (err?: Error) => {
+      stdin.off("data", onData);
+      stdin.setRawMode(false);
+      stdin.pause();
+      process.stdout.write("\n");
+      if (err) reject(err);
+      else resolve(buf);
+    };
+    const onData = (chunk: string) => {
+      // Some terminals wrap a paste in bracketed-paste markers.
+      for (const ch of chunk.replace(/\x1b\[20[01]~/g, "")) {
+        if (ch === "\r" || ch === "\n") return finish();
+        if (ch === "\u0003") return finish(new Error("Cancelled."));
+        if (ch === "\u007f" || ch === "\b") buf = buf.slice(0, -1);
+        else if (ch === "\u0015") buf = "";
+        else if (ch >= " ") buf += ch;
+      }
+    };
+    stdin.on("data", onData);
   });
 }
 
