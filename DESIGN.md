@@ -50,6 +50,19 @@ their repo. A deleted worktree cannot ask git, so `repo.ts` guesses from a branc
 known repo has, then from the worktree's parent folder name (`…/<repo>/<worktree>`). Each folder is
 resolved once into `dirs`, with `how` recording which rule decided.
 
+## Usage
+
+Read the way Orca reads it (github.com/stablyai/orca, MIT, `src/main/rate-limits/providers`):
+
+- Claude: the OAuth token from the Keychain item `Claude Code-credentials`, then
+  `GET api.anthropic.com/api/oauth/usage`; its `limits[]` list becomes the windows (session, weekly,
+  weekly per model). Tether never refreshes the token (that would rotate it under Claude Code); a
+  401 waits for Claude Code to run. The endpoint 429s under frequent polling: at most every 2 min.
+- Codex: `codex app-server` over JSON-RPC (`initialize`, `initialized`,
+  `account/rateLimits/read`). Codex keeps its own login; Tether touches no Codex credential.
+- Not done yet: Orca's passive Claude source, a statusline script that receives `rate_limits` from
+  Claude Code ≥ 2.1.80. It needs a terminal session; the VS Code panel does not run statuslines.
+
 ## Moving a session
 
 `POST /sessions/:id/move {cwd}` (header `x-tether: 1`) refuses a running session, writes the JSONL

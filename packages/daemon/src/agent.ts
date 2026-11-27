@@ -3,7 +3,7 @@
 import { writeFileSync, rmSync, existsSync, realpathSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, dirname } from "node:path";
 
 const LABEL = "dev.tether.daemon";
 const BUNDLE_ID = "dev.tether.app";
@@ -31,6 +31,8 @@ export function installAgent() {
   <key>AssociatedBundleIdentifiers</key><array><string>${BUNDLE_ID}</string></array>
   <key>ProgramArguments</key>
   <array><string>${APP_EXEC}</string><string>${node}</string><string>${cli}</string><string>serve</string></array>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>${launchPath(node)}</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>10</integer>
@@ -43,6 +45,21 @@ export function installAgent() {
   bootout();
   bootstrap();
   console.log(`installed ${PLIST}\napp: ${APP}\nnode: ${node}\nlog: ${LOG}`);
+}
+
+// launchd starts jobs with a bare PATH; the daemon runs git, security and codex.
+function launchPath(node: string): string {
+  const dirs = [
+    dirname(node),
+    join(homedir(), ".local", "bin"),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    "/usr/bin",
+    "/bin",
+    "/usr/sbin",
+    "/sbin",
+  ];
+  return [...new Set(dirs)].join(":");
 }
 
 export function uninstallAgent() {

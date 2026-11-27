@@ -7,6 +7,7 @@ import { indexAll, indexFile, CLAUDE_PROJECTS } from "./indexer.ts";
 import { search, listSessions, sessionMessages, groups } from "./search.ts";
 import { resolveRepos, resolvePath } from "./repo.ts";
 import { moveSession, MoveError } from "./move.ts";
+import { getUsage } from "./usage.ts";
 
 export const DEFAULT_PORT = 7433;
 
@@ -71,6 +72,9 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
         }
       }
       if (req.method !== "GET") return send(405, { error: "method_not_allowed" });
+      if (url.pathname === "/usage") {
+        return send(200, { providers: await getUsage(url.searchParams.get("refresh") === "1") });
+      }
       if (url.pathname === "/groups") {
         return send(200, { groups: groups(db, url.searchParams.get("q") ?? undefined) });
       }
