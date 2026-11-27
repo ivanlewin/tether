@@ -38,7 +38,11 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand("tether.sortGroups", () => pickSort(sidebar)),
     cmd("tether.newSession", () => newSession(context)),
     // The voice page runs in the browser: VS Code webviews cannot use the microphone.
-    cmd("tether.voice", () => vscode.env.openExternal(vscode.Uri.parse(daemonUrl() + "/voice"))),
+    cmd("tether.voice", () => openVoice(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath)),
+    cmd("tether.voiceSession", (arg) => {
+      const s = sessionOf(arg);
+      if (s?.cwd) return openVoice(s.cwd, s.id);
+    }),
     cmd("tether.newSessionHere", (arg) => newSession(context, arg.path)),
 
     cmd("tether.openSession", (arg) => {
@@ -86,6 +90,13 @@ export function activate(context: vscode.ExtensionContext) {
 }
 
 export function deactivate() {}
+
+function openVoice(cwd?: string, session?: string) {
+  const q = new URLSearchParams();
+  if (cwd) q.set("cwd", cwd);
+  if (session) q.set("session", session);
+  return vscode.env.openExternal(vscode.Uri.parse(`${daemonUrl()}/voice${q.size ? "?" + q : ""}`));
+}
 
 async function pickSort(sidebar: SidebarProvider) {
   const items: (vscode.QuickPickItem & { mode: SortMode })[] = [
