@@ -13,13 +13,46 @@
     "onStartupFinished"
   ],
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "tether",
+          "title": "Tether",
+          "icon": "media/tether.svg"
+        }
+      ]
+    },
+    "views": {
+      "tether": [
+        {
+          "type": "webview",
+          "id": "tether.sessions",
+          "name": "Sessions"
+        }
+      ]
+    },
     "commands": [
       {
         "command": "tether.search",
         "title": "Search sessions",
         "category": "Tether"
+      },
+      {
+        "command": "tether.refresh",
+        "title": "Refresh",
+        "category": "Tether",
+        "icon": "$(refresh)"
       }
     ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "tether.refresh",
+          "when": "view == tether.sessions",
+          "group": "navigation"
+        }
+      ]
+    },
     "configuration": {
       "title": "Tether",
       "properties": {
