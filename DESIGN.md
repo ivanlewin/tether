@@ -234,6 +234,30 @@ every real request to Tether, and Tether gives it to Claude Code.
   only the recent part (the page shows a notice).
 - Settings: `TETHER_LIVE_MODEL` (`gpt-live-1.1`), `TETHER_VOICE` (`marin`), `TETHER_CLAUDE_BIN`.
 
+## Web app (2026-12-01)
+
+The person's request: the voice page becomes "mainly a Claude Code web app, with voice mode on
+top". It shows the full conversation of any session, as Claude Code does, and it can drive a session
+by text or by voice. Served by the daemon at `/` (no build step: plain HTML and JavaScript modules
+in `packages/daemon/web/`). Later the iPhone can use the same page over Tailscale, so it is also
+the first client of phase 2.
+
+- Conversation: `transcript.ts` reads the session JSONL (the whole file once, then only new bytes),
+  follows the active branch from the last record back through `parentUuid` (and across a compaction
+  through `logicalParentUuid`), and turns it into items: user, command, assistant (Markdown),
+  thinking, tool (call + result, an Edit as a diff), notice (compaction, errors, interrupts).
+- Live: an SSE stream per open session sends changed items (the file is polled) and the activity
+  from the pid file (busy, idle, waiting), also for sessions that VS Code runs.
+- Slices:
+  1. Sidebar (groups and search from `/groups`) and the full conversation, live, read only.
+  2. A text box: `runner.ts` keeps one `ClaudeRun` per session that the daemon runs; prompt,
+     interrupt, permission requests and questions in the conversation; a new session in a folder.
+     A session that another process holds is read only.
+  3. Voice on top: the mic in the text box starts GPT-Live on the open session through
+     `runner.ts`; `/voice` opens the app.
+  4. Voice fixes: the word split between delegations, the transcription language. Then the handoff
+     from VS Code (close the panel, then continue here).
+
 ## Status (2026-11-27)
 
 Done: phase 1 (daemon, incremental index with a byte offset per file, search, sidebar, grouping,
