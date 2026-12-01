@@ -440,9 +440,16 @@ Design:
 
 ## Phase 2 spec
 
-### Decision needed
+### Decisions (2026-12-01)
 
-Remote Control already controls open sessions from the Claude app (finding 1). Two ways forward:
+- Option A (below).
+- The iOS app is signed with the Endless Machine Corp. Apple Developer team (the user is Admin, so
+  the user can make the APNs `.p8` key). Internal only: install from Xcode, later internal
+  TestFlight. No App Store release.
+- The handoff may end an idle VS Code session (tab close first, SIGTERM as fallback).
+
+Remote Control already controls open sessions from the Claude app (finding 1). The two ways that
+were compared:
 
 - **A (recommended, the current decision with less scope):** Tether's own runner, API and app, as
   decided, because voice that acts needs a session that Tether controls. Tether does not copy Remote
@@ -572,8 +579,8 @@ New dependency (pnpm): a QR code package for `tether pair` (slice 1).
 
 ## Open questions
 
-- Phase 2: option A or B (see "Decision needed"); Apple Developer Program; Tailscale HTTPS names in
-  public certificate logs; may the handoff end an idle VS Code process.
+- Phase 2: Tailscale on the Mac and the iPhone (only Rex's own Tailscale node is on the Mac now);
+  Tailscale HTTPS names in public certificate logs.
 - Phase 2: does closing the Claude Code tab end its process? Does `tailscale serve` keep the Host
   header? Does an SDK host honour `remoteControlAtStartup`? (Step 2 tests these.)
 - Phase 3: iOS background audio with a locked screen (see `~/projects/talk/PLAN.md`).
