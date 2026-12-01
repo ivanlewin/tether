@@ -43,7 +43,11 @@ export function resolveRepos(db: DatabaseSync): number {
         group by s.cwd`,
     )
     .all() as { cwd: string; branches: string | null }[];
-  if (pending.length === 0) return 0;
+  if (pending.length === 0) {
+    // A new session in a folder seen before: its folder is resolved, but the session is not stamped.
+    stamp(db, "repo_root is null");
+    return 0;
+  }
 
   const save = db.prepare("insert or replace into dirs(cwd, repo_root, worktree, how) values (?, ?, ?, ?)");
   const known = new Set(
@@ -98,9 +102,13 @@ export function resolveRepos(db: DatabaseSync): number {
     save.run(p.cwd, p.cwd, p.cwd, "gone");
   }
 
+  stamp(db, "1");
+  return pending.length;
+}
+
+function stamp(db: DatabaseSync, where: string): void {
   db.exec(`update sessions set
              repo_root = (select repo_root from dirs where dirs.cwd = sessions.cwd),
              worktree = (select worktree from dirs where dirs.cwd = sessions.cwd)
-           where cwd is not null`);
-  return pending.length;
+           where cwd is not null and (${where})`);
 }
