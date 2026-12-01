@@ -13,6 +13,8 @@ export type Live = {
   status: string | null;
   entrypoint: string | null;
   updated_at: number | null;
+  // The Remote Control session (claude.ai/code, the Claude app) when Remote Control is on.
+  bridge: string | null;
 };
 
 export function liveProcesses(): Live[] {
@@ -31,6 +33,7 @@ export function liveProcesses(): Live[] {
         status: s.status ?? null,
         entrypoint: s.entrypoint ?? null,
         updated_at: s.statusUpdatedAt ?? s.updatedAt ?? null,
+        bridge: typeof s.bridgeSessionId === "string" && /^session_[A-Za-z0-9]+$/.test(s.bridgeSessionId) ? s.bridgeSessionId : null,
       });
     } catch {
       // Unreadable file, or the process is gone.

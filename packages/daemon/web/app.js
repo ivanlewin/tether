@@ -164,6 +164,7 @@ function open(id, push, replace) {
   $("title").textContent = "Loading…";
   $("where").textContent = "";
   $("act").hidden = true;
+  $("rc").hidden = true;
   es = new EventSource(`/sessions/${id}/live`);
   es.addEventListener("reset", (m) => reset(JSON.parse(m.data)));
   es.addEventListener("items", (m) => upsert(JSON.parse(m.data).items));
@@ -182,6 +183,10 @@ function header(s) {
   $("where").textContent = [home(s.cwd), branch].filter(Boolean).join(" · ");
 }
 
+// Remote Control: the same session at claude.ai/code and in the Claude app (DESIGN.md, "One session
+// in two places").
+const rcUrl = (bridge) => `https://claude.ai/code/${encodeURIComponent(bridge)}`;
+
 function setActivity(a) {
   const p = $("act");
   p.hidden = false;
@@ -189,6 +194,9 @@ function setActivity(a) {
   const where = { "claude-vscode": "VS Code", cli: "a terminal", "sdk-ts": "Tether", "sdk-py": "an SDK app" }[a?.entrypoint] || "Claude Code";
   p.textContent = !a ? "Not running" : a.status === "busy" ? `Working in ${where}` : a.status === "waiting" ? `Waiting for you in ${where}` : `Open in ${where}`;
   act = a;
+  const rc = $("rc");
+  rc.hidden = !a?.bridge;
+  if (a?.bridge) rc.href = rcUrl(a.bridge);
   for (const f of conv.querySelectorAll(".foot.waiting")) f.textContent = waitingText();
   compose();
 }
@@ -408,7 +416,13 @@ function compose() {
   h.hidden = !held;
   if (held) {
     const where = { "claude-vscode": "VS Code", cli: "a terminal" }[act.entrypoint] || "another Claude Code";
-    h.textContent = `This session is open in ${where}. Close it there to continue here.`;
+    if (act.bridge) {
+      const link = el("a", null, "Open in Claude");
+      link.href = rcUrl(act.bridge);
+      link.target = "_blank";
+      link.rel = "noopener";
+      h.replaceChildren(`This session is open in ${where} with Remote Control. To write to it from here, `, link, ".");
+    } else h.textContent = `This session is open in ${where}. Close it there to continue here.`;
   }
   form.classList.toggle("off", !!held);
   text.disabled = !!held;
@@ -504,6 +518,7 @@ function newSession(cwd, push) {
   document.title = "New session · Tether";
   $("where").textContent = home(cwd);
   $("act").hidden = true;
+  $("rc").hidden = true;
   $("composer").hidden = false;
   setStatus("");
   compose();

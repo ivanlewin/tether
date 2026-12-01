@@ -22,6 +22,8 @@ export type ClaudeEvent =
   | { type: "asked"; id: string; allowed: boolean }
   | { type: "done"; ok: boolean; text: string; error?: string }
   | { type: "error"; message: string }
+  // Remote Control is on: the same session at claude.ai/code and in the Claude app.
+  | { type: "remote"; bridge: string }
   | { type: "closed" };
 
 type Pending = { ask: Ask; input: Record<string, unknown>; resolve: (r: PermissionResult) => void };
@@ -35,6 +37,8 @@ export type ClaudeOptions = {
   model?: string;
   // Default: the mode the person's settings give. Tests force "default" to see permission asks.
   permissionMode?: "default" | "acceptEdits" | "plan";
+  // Turn on Remote Control when the process starts, as Claude Code does with remoteControlAtStartup.
+  remoteControl?: boolean;
   onEvent: (e: ClaudeEvent) => void;
 };
 
@@ -49,6 +53,7 @@ export class ClaudeRun {
   private pending = new Map<string, Pending>();
   private lastText = "";
   private seq = 0;
+  private inited = false;
   private opts: ClaudeOptions;
 
   constructor(opts: ClaudeOptions) {
@@ -122,6 +127,16 @@ export class ClaudeRun {
     this.q.close?.();
   }
 
+  // The SDK has this control request (the VS Code panel uses it), but not in its public types.
+  private async remote() {
+    try {
+      const r = await (this.q as any).enableRemoteControl(true);
+      if (typeof r?.bridge_session_id === "string") this.opts.onEvent({ type: "remote", bridge: r.bridge_session_id });
+    } catch (e) {
+      this.opts.onEvent({ type: "error", message: `Remote Control did not start: ${e instanceof Error ? e.message : String(e)}` });
+    }
+  }
+
   private async *messages(): AsyncGenerator<SDKUserMessage> {
     while (!this.ended) {
       const m = this.inbox.shift();
@@ -174,6 +189,8 @@ export class ClaudeRun {
       const first = this.session_id === null || this.session_id !== m.session_id;
       this.session_id = m.session_id;
       if (first) this.opts.onEvent({ type: "started", session_id: m.session_id, model: m.model, permission_mode: m.permissionMode });
+      if (!this.inited && this.opts.remoteControl) void this.remote();
+      this.inited = true;
       return;
     }
     if (m.type === "assistant" && m.parent_tool_use_id === null) {
