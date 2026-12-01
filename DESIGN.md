@@ -292,13 +292,19 @@ The person asked: why not have a VS Code session open in VS Code and in the web 
 - **Channels do not fit:** they push `<channel>` events (not the person's prompts) into an
   interactive terminal session only; "through the Agent SDK, Claude Code ignores the flag", and the
   VS Code panel is an SDK host.
-- **Plan:**
-  1. Remote Control on for VS Code sessions (the person's toggle): every session is also live in the
-     Claude app and at claude.ai/code. The web app shows such a session live and links to it there.
-  2. Remote Control on for the sessions that Tether runs (test: the setting or `/remote-control`
-     in an SDK host), so a Tether session is also in the Claude app.
-  3. "Continue here" in the web app: a one-click handoff from VS Code (end the idle VS Code process,
-     then run the session here) and back ("Continue in VS Code"), for Tether's own text and voice.
+- **Decision (2026-12-01):** the person does not want claude.ai or the Claude app for this. Tether
+  (on the Mac, later on the phone, with its own voice mode) is the place to use a session. So Tether
+  does not link to Remote Control and does not turn it on.
+- **Done: the handoff.** Two processes cannot write one session at the same time, so the session
+  moves to where the person writes:
+  - A message from Tether to a session that is idle in VS Code ends that VS Code process (SIGTERM,
+    after `ps` shows that the pid is still Claude Code), then Tether runs the message. The VS Code
+    panel shows that its process stopped. The web app says this before the person sends.
+  - When the person opens the session again in VS Code, Tether's idle run ends (it checks every
+    2 s), so VS Code has it back. Tested in a sandbox with a stand-in `claude-vscode` process: one
+    branch, no fork.
+  - Not ended: a session at work in VS Code (send when it finishes), and a terminal session (the
+    terminal is the person's own window).
 
 ## Status (2026-11-27)
 

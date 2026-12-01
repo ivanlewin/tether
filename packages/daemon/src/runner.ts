@@ -2,12 +2,16 @@
 // web app and (later) voice. A session that another Claude Code process holds is not run here: two
 // writers fork a session (DESIGN.md, Phase 2 findings, 2). See DESIGN.md, "Web app".
 import { existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { ClaudeRun, type Ask, type ClaudeEvent } from "./claude.ts";
-import { liveProcesses } from "./live.ts";
+import { liveProcesses, type Live } from "./live.ts";
 
 // A run with nothing to do ends after this long; the next message resumes the session.
 const IDLE_CLOSE_MS = 15 * 60 * 1000;
 const START_TIMEOUT_MS = 60_000;
+// How often a run checks if the person opened its session again in VS Code.
+const GUARD_MS = 2000;
+const HANDOFF_WAIT_MS = 5000;
 
 export type RunState = { busy: boolean; asks: Ask[]; error: string | null };
 type Listener = (e: ClaudeEvent, state: RunState) => void;
@@ -30,6 +34,7 @@ class Run {
   asks = new Map<string, Ask>();
   error: string | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
+  private guard: NodeJS.Timeout;
   private started: Promise<string>;
 
   constructor(cwd: string, resume: string | undefined) {
@@ -54,11 +59,19 @@ class Run {
         if (e.type === "closed") this.asks.clear();
         if (e.type === "idle" || e.type === "done") this.armIdle();
         if (e.type === "busy") this.disarmIdle();
-        if (e.type === "closed") this.onClosed();
+        if (e.type === "closed") {
+          clearInterval(this.guard);
+          this.onClosed();
+        }
         const state = this.state();
         for (const l of (this.id && watchers.get(this.id)) || []) l(e, state);
       },
     });
+    // The person opened the session again in VS Code (or a terminal): VS Code has it back, so this
+    // run ends. Two writers fork a session.
+    this.guard = setInterval(() => {
+      if (this.id && !this.claude.busy && this.asks.size === 0 && otherHolder(this.id)) this.claude.close();
+    }, GUARD_MS);
   }
 
   onClosed = () => {};
@@ -94,10 +107,42 @@ export function getRun(session_id: string): Run | undefined {
 }
 
 // The Claude Code process that holds a session, when it is not one of the daemon's runs.
-export function heldBy(session_id: string): { pid: number; entrypoint: string | null } | null {
+export function heldBy(session_id: string): Live | null {
   if (runs.has(session_id)) return null;
-  const p = liveProcesses().find((x) => x.session_id === session_id);
-  return p ? { pid: p.pid, entrypoint: p.entrypoint } : null;
+  return liveProcesses().find((x) => x.session_id === session_id) ?? null;
+}
+
+// A Claude Code that the person uses directly: the VS Code panel or a terminal.
+function otherHolder(session_id: string): Live | null {
+  return liveProcesses().find((x) => x.session_id === session_id && (x.entrypoint === "claude-vscode" || x.entrypoint === "cli")) ?? null;
+}
+
+// The handoff (DESIGN.md, "One session in two places"): a session that is idle in VS Code moves
+// here. Its VS Code process ends (the panel shows that it stopped); the person gets the session
+// back when they open it again in VS Code. A terminal session is not ended: the terminal is the
+// person's own window.
+async function takeOver(p: Live): Promise<void> {
+  if (p.entrypoint !== "claude-vscode") throw new RunError("held", "This session is open in a terminal. Close it there first.");
+  if (p.status !== "idle") throw new RunError("held", "Claude Code works on this session in VS Code. Send when it finishes.");
+  // The pid comes from a file: make sure that it is still Claude Code before it gets a signal.
+  let command = "";
+  try {
+    command = execFileSync("ps", ["-p", String(p.pid), "-o", "command="], { encoding: "utf8" });
+  } catch {
+    return; // It ended meanwhile.
+  }
+  if (!/claude/i.test(command)) return;
+  process.kill(p.pid, "SIGTERM");
+  const end = Date.now() + HANDOFF_WAIT_MS;
+  while (Date.now() < end) {
+    await new Promise((r) => setTimeout(r, 100));
+    try {
+      process.kill(p.pid, 0);
+    } catch {
+      return;
+    }
+  }
+  throw new RunError("held", "VS Code did not let go of the session. Close it there first.");
 }
 
 // Sends a message to a session (resumed when needed), or starts a new session in `cwd`.
@@ -108,7 +153,7 @@ export async function send(opts: { cwd: string; session_id?: string; text: strin
   if (!existsSync(opts.cwd)) throw new RunError("no_folder", `${opts.cwd} does not exist.`);
   if (opts.session_id) {
     const other = heldBy(opts.session_id);
-    if (other) throw new RunError("held", `This session is open in another Claude Code (process ${other.pid}). Close it there first.`);
+    if (other) await takeOver(other);
     let run = runs.get(opts.session_id);
     if (!run) run = track(new Run(opts.cwd, opts.session_id), opts.session_id);
     run.claude.send(text);

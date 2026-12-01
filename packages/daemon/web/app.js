@@ -400,16 +400,18 @@ function setStatus(msg, error) {
   st.classList.toggle("error", !!error);
 }
 
-// The composer follows who holds the session: nobody or this daemon → it can send; another Claude
-// Code (VS Code, a terminal) → read only, because two writers fork a session.
+// The composer follows who holds the session: nobody or this daemon → it can send. VS Code, idle →
+// it can send, and the daemon takes the session over (the handoff). VS Code at work, a terminal, or
+// another SDK app → read only, because two writers fork a session.
 function compose() {
-  const held = !newCwd && act && !run;
+  const other = !newCwd && act && !run;
+  const handoff = other && act.entrypoint === "claude-vscode" && act.status === "idle";
+  const held = other && !handoff;
   const h = $("held");
-  h.hidden = !held;
-  if (held) {
-    const where = { "claude-vscode": "VS Code", cli: "a terminal" }[act.entrypoint] || "another Claude Code";
-    h.textContent = `This session is open in ${where}. Close it there to continue here.`;
-  }
+  h.hidden = !other;
+  if (handoff) h.textContent = "This session is open in VS Code. When you send, it continues here and stops in VS Code. Open it again in VS Code to continue there.";
+  else if (held && act.entrypoint === "claude-vscode") h.textContent = "Claude Code works on this session in VS Code. You can send when it finishes.";
+  else if (held) h.textContent = `This session is open in ${act.entrypoint === "cli" ? "a terminal" : "another Claude Code"}. Close it there to continue here.`;
   form.classList.toggle("off", !!held);
   text.disabled = !!held;
   const busy = !!run?.busy;
@@ -450,7 +452,7 @@ form.addEventListener("submit", async (e) => {
   if (!cwd) return setStatus("The folder of this session is not known yet. Try again in a moment.", true);
   text.value = "";
   grow();
-  setStatus(newCwd ? "Starting Claude Code…" : "");
+  setStatus(newCwd ? "Starting Claude Code…" : act && !run ? "Moving the session from VS Code…" : "");
   const bubble = el("div", "msg-user pending", msg);
   pending.push({ text: msg, node: bubble });
   conv.appendChild(bubble);
