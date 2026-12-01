@@ -6,8 +6,11 @@ import { describeTool } from "./claude.ts";
 
 export type ToolResult = { text: string; error: boolean; truncated: boolean; images: number };
 
+// Tether's voice mode puts this before what the person said (runner.ts tells Claude Code what it means).
+export const VOICE_MARK = "[voice] ";
+
 export type Item =
-  | { id: string; kind: "user"; ts: string | null; text: string; images: number }
+  | { id: string; kind: "user"; ts: string | null; text: string; images: number; voice?: true }
   | { id: string; kind: "command"; ts: string | null; name: string; args: string }
   | { id: string; kind: "assistant"; ts: string | null; text: string }
   | { id: string; kind: "thinking"; ts: string | null; text: string }
@@ -212,6 +215,7 @@ function userText(raw: string, ts: string | null, id: string): Item[] {
   const text = cleanUser(raw);
   if (!text) return [];
   if (/^\[Request interrupted by user/.test(text)) return [{ id, kind: "notice", ts, level: "info", text: "Interrupted" }];
+  if (text.startsWith(VOICE_MARK)) return [{ id, kind: "user", ts, text: text.slice(VOICE_MARK.length).trim(), images: 0, voice: true }];
   return [{ id, kind: "user", ts, text, images: 0 }];
 }
 

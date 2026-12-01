@@ -55,7 +55,7 @@ switch (cmd) {
       console.error(`Saved, but OpenAI refused the key: ${problem}`);
       process.exit(1);
     }
-    console.log(`Saved. OpenAI accepted the key. Open http://127.0.0.1:${DEFAULT_PORT}/voice to talk.`);
+    console.log(`Saved. OpenAI accepted the key. Open http://127.0.0.1:${DEFAULT_PORT}/ and press the microphone to talk.`);
     break;
   }
   default:

@@ -7,7 +7,7 @@ them by voice. Remote control from iOS comes next: see [DESIGN.md](DESIGN.md).
 
 - `packages/daemon`: indexes `~/.claude/projects/**/*.jsonl` into SQLite FTS5 (`~/.tether/index.db`)
   and serves a local HTTP API on `127.0.0.1:7433`. Node 24, TypeScript, no build step.
-  It also serves the voice page at `/voice`.
+  It also serves the web app at `/`: every Claude Code conversation, live, with text and voice.
 - `packages/vscode`: the Tether sidebar. Opens a hit in the official Claude Code panel.
 
 ## Install (macOS)

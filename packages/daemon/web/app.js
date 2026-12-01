@@ -1,5 +1,6 @@
 // Tether web app: Claude Code sessions in the browser. See DESIGN.md, "Web app".
 import { markdown } from "/web/md.js";
+import { startVoice, stopVoice, voiceOn, voiceSession, toggleMute } from "/web/voice.js";
 
 const $ = (id) => document.getElementById(id);
 function el(tag, cls, text) {
@@ -149,6 +150,8 @@ let startedIn = null; // the folder of a session that this page started (the ind
 
 function open(id, push, replace) {
   if (push) history[replace ? "replaceState" : "pushState"](null, "", `/?session=${id}`);
+  // The voice talks to one session; it ends when another one opens.
+  if (voiceOn() && voiceSession() !== id) stopVoice();
   current = id;
   newCwd = null;
   startedIn = null;
@@ -247,6 +250,7 @@ function build(it) {
   switch (it.kind) {
     case "user": {
       const d = el("div", "msg-user", it.text);
+      if (it.voice) voiceMark(d);
       if (it.images) d.appendChild(el("div", "img", `${it.images} image${it.images > 1 ? "s" : ""}`));
       return d;
     }
@@ -417,6 +421,10 @@ function compose() {
   const busy = !!run?.busy;
   $("stop").hidden = !busy;
   $("go").disabled = !!held || !text.value.trim();
+  const talk = $("talk");
+  talk.setAttribute("aria-pressed", String(voiceOn()));
+  talk.disabled = !voiceOn() && (!!held || !(newCwd || sess?.cwd || startedIn));
+  talk.title = voiceOn() ? "End the voice" : "Talk (voice mode)";
   if (!held && !$("status").classList.contains("error")) setStatus(run?.asks?.length ? "Claude Code waits for your answer." : busy ? "Claude Code is working. A new message waits for its turn." : "");
   if (run?.error) setStatus(run.error, true);
   renderAsks(run?.asks || []);
@@ -435,6 +443,60 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && run?.busy) { e.preventDefault(); stop(); }
 });
 $("stop").onclick = stop;
+
+// --- voice ---------------------------------------------------------------------------------------
+
+function voiceMark(node) {
+  const m = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  m.setAttribute("viewBox", "0 0 24 24");
+  m.setAttribute("class", "mic");
+  m.setAttribute("fill", "none");
+  m.setAttribute("stroke", "currentColor");
+  m.setAttribute("stroke-width", "2.2");
+  m.setAttribute("stroke-linecap", "round");
+  m.innerHTML = '<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/>';
+  m.setAttribute("aria-label", "Said by voice");
+  node.prepend(m);
+}
+
+function talk() {
+  if (voiceOn()) return stopVoice();
+  const cwd = newCwd || sess?.cwd || startedIn;
+  if (!cwd || $("talk").disabled) return;
+  setStatus("");
+  startVoice(
+    { cwd, session_id: newCwd ? undefined : current, title: sess?.title },
+    {
+      onChange: compose,
+      onNotice: (msg, isError) => setStatus(msg, isError),
+      // The words that went to Claude Code show at once, as a typed message does.
+      onHeard: (said) => {
+        const bubble = el("div", "msg-user pending", said);
+        voiceMark(bubble);
+        pending.push({ text: said.trim(), node: bubble });
+        conv.appendChild(bubble);
+        $("empty")?.remove();
+        scroller.scrollTop = scroller.scrollHeight;
+      },
+      // A new session started by voice: open it, and keep the words on screen.
+      onSession: (id) => {
+        const keep = pending;
+        open(id, true, true);
+        startedIn = cwd;
+        pending = keep;
+        for (const p of pending) conv.appendChild(p.node);
+        loadGroups();
+      },
+    },
+  );
+}
+$("talk").onclick = talk;
+$("hang").onclick = () => stopVoice();
+$("mute").onclick = () => toggleMute();
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest?.("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
+  if ((e.key === "m" || e.key === "M") && voiceOn()) toggleMute();
+});
 
 function post(path, body) {
   return fetch(path, { method: "POST", headers: { "x-tether": "1", "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
@@ -492,6 +554,7 @@ function settle(items) {
 
 function newSession(cwd, push) {
   if (push) history.pushState(null, "", `/?cwd=${encodeURIComponent(cwd)}`);
+  stopVoice();
   es?.close(); es = null;
   current = null; sess = null; act = null; run = null; pending = [];
   newCwd = cwd;
@@ -652,6 +715,14 @@ function fromUrl() {
   const id = p.get("session"), cwd = p.get("cwd");
   if (id && id !== current) open(id, false);
   else if (!id && cwd && cwd !== newCwd) newSession(cwd, false);
+  // ?voice=1 (the VS Code command "Talk"): start the voice once the page knows the folder.
+  if (p.get("voice") === "1") {
+    p.delete("voice");
+    history.replaceState(null, "", `/?${p}`);
+    const t0 = Date.now();
+    const go = () => (!$("talk").disabled ? talk() : Date.now() - t0 < 5000 && setTimeout(go, 100));
+    go();
+  }
 }
 window.addEventListener("popstate", fromUrl);
 await loadGroups();

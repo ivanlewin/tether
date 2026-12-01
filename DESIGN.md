@@ -196,11 +196,11 @@ every real request to Tether, and Tether gives it to Claude Code.
 
 ```
  browser ──WebRTC audio, data channel "oai-events" (transcripts)──► GPT-Live (gpt-live-1.1)
-   │  POST /talk {sdp, cwd, resume?} ─► daemon ── POST /v1/live/sessions {session, transport:{webrtc, sdp}}
+   │  POST /talk {sdp, cwd, session_id?} ─► daemon ── POST /v1/live/sessions {session, transport:{webrtc, sdp}}
    │  ◄── SDP answer ─────────────────┘   └── WebSocket /v1/live/sessions/{id}/attach (sideband)
    │                                          ├─ ◄ session.input_transcript.delta, session.delegation.created
    │                                          └─ ► session.thinking.append (quiet) / session.commentary.append (spoken)
-   └── GET /talk/:id/events (SSE) ◄── talk.ts ◄──► claude.ts (Agent SDK query, streaming input)
+   └── GET /talk/:id/events (SSE) ◄── talk.ts ◄──► runner.ts (the same run as the web app's text)
 ```
 
 - `session.delegation.created` has no task text. `talk.ts` takes the person's words between the
@@ -215,14 +215,22 @@ every real request to Tether, and Tether gives it to Claude Code.
   `commentary`, which GPT-Live speaks in its own words. Markdown is made speakable and cut to
   1800 characters (the 500-token limit per append). The page shows the full reply.
 - Claude Code runs with the person's own login, settings, permission rules and default mode (no
-  `permissionMode` is passed, so it is what `claude -p` would use; "auto" here), the installed
-  `~/.local/bin/claude`, and a short "voice mode" addition to its system prompt (short spoken
-  summary first, no code in it). Its sessions are normal sessions in `~/.claude/projects`.
-- Lock: continuing a session that a live process holds is refused (two writers break a session,
-  see Phase 2 findings). Ending the conversation lets a running turn finish, then ends the process.
-- Coordination with phase 2: `claude.ts` is the voice's own runner. When phase 2's `runner.ts`
-  and `lock.ts` exist, voice should use them, so a voice session and a phone session cannot hold
-  the same session twice.
+  `permissionMode` is passed, so it is what `claude -p` would use; "auto" here) and the installed
+  `~/.local/bin/claude`. Its sessions are normal sessions in `~/.claude/projects`.
+- In the web app (2026-12-01): the voice is a mode of the open session, not a page of its own. The
+  mic button in the composer starts it; a strip over the composer shows the state (listening,
+  speaking, muted), a live caption, Mute (M) and End. The person can still type while it is on.
+  `/voice` and the VS Code command open the web app with `?voice=1`.
+- One run per session: `talk.ts` sends through `runner.ts`, so voice and text share the run, its
+  questions and Stop, and the VS Code handoff (a session that is idle in VS Code moves here at the
+  first request). The voice also speaks the results of typed messages. Ending the voice does not
+  end the run.
+- A message from the voice starts with `[voice] ` (`VOICE_MARK`). Every run's system prompt
+  addition (`TETHER_PROMPT` in `runner.ts`) tells Claude Code that such a message is a speech
+  transcript and asks for a short spoken summary first (no code in it). The transcript strips the
+  mark and the page shows a voice mark.
+- Answers and Stop on screen go through the session routes (`web.ts`); the voice hears of an
+  answer on screen through the run's `asked` event.
 - Tested end to end (2026-11-27) in headless Chrome with a recorded voice as a fake microphone
   (`--use-file-for-fake-audio-capture` needs `--disable-features=AudioServiceOutOfProcess,AudioServiceSandbox`
   to read the file): the request was transcribed, delegated, done by Claude Code, and spoken back

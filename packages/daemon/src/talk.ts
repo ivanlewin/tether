@@ -1,21 +1,21 @@
 // A voice conversation with Claude Code. GPT-Live is the voice: it listens, takes turns, lets the
-// person interrupt, and speaks. Claude Code is the agent: every real request is delegated to it.
+// person interrupt, and speaks. Claude Code is the agent: every real request is delegated to it,
+// through the same run as the web app's text (runner.ts), so voice and text share one session.
 //
 //   browser ──WebRTC audio──► GPT-Live ──session.delegation.created──► daemon (sideband WebSocket)
 //      ▲                          ▲                                       │ the person's words since
-//      │ SSE: Claude's progress,  │ commentary (spoken) / thinking (quiet)  ▼ the last delegation
-//      └── asks, results ─────────┴──────────────────────────────────── ClaudeRun (Agent SDK)
+//      │ SSE: heard, session,     │ commentary (spoken) / thinking (quiet)  ▼ the last delegation
+//      └── ended ─────────────────┴──────────────────────────── runner.ts (one run per session)
 //
 // See DESIGN.md, "Voice".
 import type { ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
-import type { DatabaseSync } from "node:sqlite";
 import { existsSync } from "node:fs";
-import { ClaudeRun, type Ask, type ClaudeEvent } from "./claude.ts";
+import type { Ask, ClaudeEvent } from "./claude.ts";
 import { createWebrtcSession, Sideband, clip, type LiveEvent } from "./gptlive.ts";
-import { liveProcesses, runningPid } from "./live.ts";
-import { groups } from "./groups.ts";
+import { send, subscribe, stateOf, interrupt, answer, heldBy } from "./runner.ts";
+import { VOICE_MARK } from "./transcript.ts";
 
 const LIVE_MODEL = process.env.TETHER_LIVE_MODEL ?? "gpt-live-1.1";
 const VOICE = process.env.TETHER_VOICE ?? "marin";
@@ -31,20 +31,7 @@ const YES = /^\W*(yes|yeah|yep|sure|ok(ay)?|go( ahead)?|do it|allow( it)?|approv
 const NO = /^\W*(no|nope|don'?t|do not|deny|stop|cancel|wait|nah|negativo|para|par[aá]|detente|cancela|no lo hagas|esper[aá])\b/i;
 const STOP = /^\W*(stop|cancel|abort|wait|hold on|para|par[aá]|detente|cancel[aá]|esper[aá]|basta|frena)\b/i;
 
-export const CLAUDE_VOICE = `# Voice mode
-
-The person is talking to you by voice. A voice assistant turns their speech into text for you and
-speaks your replies to them in its own words.
-
-- Their messages are speech transcripts: expect transcription mistakes, filler words and unfinished
-  sentences. When a risky request is unclear, ask one short question instead of guessing.
-- Start the final message of every turn with a short spoken-style summary: one to three plain
-  sentences that say what you did or found and what comes next. Details can follow below it.
-- In that summary, no code, tables, long lists, file paths or ids: the person hears it. They can
-  see your full reply on screen.
-- They do not watch your tool calls, so say anything they must know (a failure, a decision you made).`;
-
-export type TalkTarget = { cwd: string; resume?: string; title?: string };
+export type TalkTarget = { cwd: string; session_id?: string; title?: string };
 
 type Delta = { text: string; start_ms: number; end_ms: number };
 type Wire = { seq: number; type: string; [k: string]: unknown };
@@ -60,7 +47,11 @@ export class Talk {
   live_id: string | null = null;
   private target: TalkTarget;
   private sideband: Sideband;
-  private claude: ClaudeRun | null = null;
+  // null until the first request of a new session.
+  private session_id: string | null;
+  private unwatch: (() => void) | null = null;
+  // Questions and permission requests that the person answered by voice (the rest: on screen).
+  private answeredByVoice = new Set<string>();
   private input: Delta[] = [];
   private inputCursor = -1;
   private current: string | null = null;
@@ -79,6 +70,7 @@ export class Talk {
   constructor(target: TalkTarget) {
     if (!existsSync(target.cwd)) throw new Error(`${target.cwd} does not exist.`);
     this.target = target;
+    this.session_id = target.session_id ?? null;
     this.sideband = new Sideband(
       (e) => this.onLive(e),
       (why) => this.end(`The voice connection closed: ${why}`),
@@ -86,10 +78,15 @@ export class Talk {
   }
 
   async start(sdp: string): Promise<{ talk_id: string; live_id: string; sdp: string }> {
-    const { cwd, resume } = this.target;
+    const { cwd } = this.target;
+    const resume = this.session_id;
     if (resume) {
-      const pid = runningPid(resume);
-      if (pid) throw new Error(`This session is open in another Claude Code (process ${pid}). Close it there first, or start a new session.`);
+      // A session that is idle in VS Code moves here at the first request (the handoff); one that
+      // is at work there, or open in a terminal, cannot.
+      const p = heldBy(resume);
+      if (p && !(p.entrypoint === "claude-vscode" && p.status === "idle")) {
+        throw new Error(p.entrypoint === "claude-vscode" ? "Claude Code works on this session in VS Code. Start the voice when it finishes." : "This session is open in a terminal. Close it there first.");
+      }
     }
     const project = basename(cwd);
     const instructions = `You are the voice of Claude Code, a coding agent that works on the person's computer.
@@ -129,8 +126,8 @@ You may answer small talk and questions about this conversation yourself. Keep e
     this.live_id = created.id;
     talks.set(this.id, this);
     await this.sideband.attach(created.id);
-    this.claude = new ClaudeRun({ cwd, resume, appendSystemPrompt: CLAUDE_VOICE, onEvent: (e) => this.onClaude(e) });
-    this.emit({ type: "started", cwd, project, resume: resume ?? null, live_model: LIVE_MODEL });
+    if (resume) this.watch(resume);
+    this.emit({ type: "started", cwd, project, session_id: resume, live_model: LIVE_MODEL });
     return { talk_id: this.id, live_id: created.id, sdp: created.sdp };
   }
 
@@ -172,40 +169,53 @@ You may answer small talk and questions about this conversation yourself. Keep e
       return;
     }
     this.emit({ type: "heard", text });
-    const claude = this.claude;
-    if (!claude) return;
 
-    const ask = claude.asking;
-    if (ask) return this.answerByVoice(ask, text, delegation_id);
-    if (claude.busy && STOP.test(text)) {
+    const id = this.session_id;
+    const state = id ? stateOf(id) : null;
+    const ask = state?.asks[0];
+    if (id && ask) return this.answerByVoice(id, ask, text, delegation_id);
+    if (id && state?.busy && STOP.test(text)) {
       this.stopping = true;
-      await claude.interrupt();
-      this.emit({ type: "stopped" });
+      await interrupt(id);
       this.sideband.commentary("Claude Code stopped what it was doing.", delegation_id);
       return;
     }
-    const queued = claude.busy;
-    claude.send(text);
-    this.emit({ type: "sent", text, queued });
+    const queued = !!state?.busy;
+    try {
+      const sid = await send({ cwd: this.target.cwd, session_id: id ?? undefined, text: VOICE_MARK + text });
+      if (!id) {
+        this.session_id = sid;
+        this.watch(sid);
+        this.emit({ type: "session", session_id: sid });
+      }
+    } catch (e) {
+      this.sideband.commentary(`Claude Code could not take the request: ${e instanceof Error ? e.message : String(e)}`, delegation_id);
+      return;
+    }
     if (queued) this.sideband.thinking(`Claude Code is still on the earlier request. This one waits until then: "${clip(text, 300)}"`, delegation_id);
   }
 
-  private answerByVoice(ask: Ask, text: string, delegation_id: string) {
-    const claude = this.claude!;
+  private watch(id: string) {
+    this.unwatch?.();
+    this.unwatch = subscribe(id, (e) => this.onClaude(e));
+  }
+
+  private answerByVoice(id: string, ask: Ask, text: string, delegation_id: string) {
+    this.answeredByVoice.add(ask.id);
     if (ask.kind === "question") {
-      claude.answer(ask.id, true, text);
+      answer(id, ask.id, true, text);
       this.sideband.thinking("Your answer went to Claude Code. It continues.", delegation_id);
       return;
     }
     const allow = YES.test(text) && !NO.test(text);
-    claude.answer(ask.id, allow, allow ? undefined : text);
+    answer(id, ask.id, allow, allow ? undefined : text);
     this.sideband.thinking(allow ? `Allowed: ${ask.what}. Claude Code continues.` : `Not allowed. Claude Code got the person's words: "${clip(text, 300)}"`, delegation_id);
   }
 
   // --- Claude Code -------------------------------------------------------------------------------
 
   private onClaude(e: ClaudeEvent) {
-    this.emit({ type: "claude", event: e });
+    if (this.ended) return;
     const d = this.current;
     switch (e.type) {
       case "tool":
@@ -225,6 +235,10 @@ You may answer small talk and questions about this conversation yourself. Keep e
           this.sideband.commentary(`Claude Code asks: ${qs}`, d);
         }
         break;
+      case "asked":
+        // The person answered on screen.
+        if (!this.answeredByVoice.delete(e.id)) this.sideband.thinking(e.allowed ? "The person answered on screen. Claude Code continues." : "The person denied it on screen.", d);
+        break;
       case "done":
         this.progress = [];
         if (this.stopping && !e.ok) break;
@@ -240,7 +254,7 @@ You may answer small talk and questions about this conversation yourself. Keep e
         this.stopping = false;
         break;
       case "closed":
-        if (!this.ended) this.sideband.commentary("Claude Code's process ended. Start a new conversation to continue.", d);
+        // The run ended (idle, or VS Code took the session back). The next request resumes it.
         break;
     }
   }
@@ -258,19 +272,6 @@ You may answer small talk and questions about this conversation yourself. Keep e
   }
 
   // --- The page ----------------------------------------------------------------------------------
-
-  answer(ask_id: string, allow: boolean): boolean {
-    const ok = this.claude?.answer(ask_id, allow) ?? false;
-    if (ok) this.sideband.thinking(allow ? "The person allowed it on screen. Claude Code continues." : "The person denied it on screen.", this.current);
-    return ok;
-  }
-
-  async interrupt() {
-    this.stopping = true;
-    await this.claude?.interrupt();
-    this.emit({ type: "stopped" });
-    this.sideband.thinking("The person stopped Claude Code on screen.", this.current);
-  }
 
   subscribe(res: ServerResponse, after = 0) {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
@@ -290,9 +291,9 @@ You may answer small talk and questions about this conversation yourself. Keep e
     if (this.ended) return;
     this.ended = true;
     this.sideband.close();
-    // A running turn finishes; the session stays in ~/.claude/projects and can be continued.
-    this.claude?.close();
-    this.emit({ type: "ended", reason, session_id: this.claude?.session_id ?? null });
+    // The run stays: a running turn finishes, and the person can go on by text.
+    this.unwatch?.();
+    this.emit({ type: "ended", reason, session_id: this.session_id });
     setTimeout(() => {
       for (const c of this.clients) c.end();
       talks.delete(this.id);
@@ -317,26 +318,4 @@ function speakable(md: string): string {
       .replace(/\n{2,}/g, "\n")
       .trim(),
   );
-}
-
-// What the page offers: folders that exist, and their recent sessions (running ones cannot be
-// continued from here).
-export function targets(db: DatabaseSync) {
-  const running = new Set(liveProcesses().map((l) => l.session_id));
-  const folders: { path: string; label: string; sessions: { id: string; title: string; updated_at: string | null; running: boolean }[] }[] = [];
-  for (const g of groups(db).groups) {
-    for (const sub of g.subgroups) {
-      if (!sub.exists || folders.some((f) => f.path === sub.path)) continue;
-      // Branch subgroups of the main checkout share its folder.
-      const label = sub.kind === "worktree" ? `${g.name} · ${sub.name}` : g.name;
-      const sessions = g.subgroups
-        .filter((x) => x.path === sub.path)
-        .flatMap((x) => x.sessions)
-        .sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""))
-        .slice(0, 25)
-        .map((x) => ({ id: x.id, title: x.title, updated_at: x.updated_at, running: running.has(x.id) }));
-      folders.push({ path: sub.path, label, sessions });
-    }
-  }
-  return { folders };
 }

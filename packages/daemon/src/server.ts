@@ -1,7 +1,7 @@
 // Local HTTP API and file watcher. Binds 127.0.0.1 only until phase 2 adds auth.
 import type { DatabaseSync } from "node:sqlite";
 import { createServer, type IncomingMessage } from "node:http";
-import { readFileSync, watch } from "node:fs";
+import { watch } from "node:fs";
 import { join } from "node:path";
 import { indexAll, indexFile, CLAUDE_PROJECTS } from "./indexer.ts";
 import { search, listSessions, sessionMessages } from "./search.ts";
@@ -10,11 +10,10 @@ import { resolveRepos, resolvePath } from "./repo.ts";
 import { moveSession, renameSession, trashSession, MoveError } from "./move.ts";
 import { setArchived } from "./archive.ts";
 import { getUsage } from "./usage.ts";
-import { Talk, getTalk, targets } from "./talk.ts";
+import { Talk, getTalk } from "./talk.ts";
 import { LiveError } from "./gptlive.ts";
 import { handleWeb } from "./web.ts";
 
-const VOICE_PAGE = new URL("../voice/index.html", import.meta.url);
 
 export const DEFAULT_PORT = 7433;
 
@@ -93,20 +92,19 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
         if (url.pathname === "/talk") {
           if (typeof body.sdp !== "string" || typeof body.cwd !== "string") return send(400, { error: "bad_request", message: "sdp and cwd are required." });
           try {
-            const talk = new Talk({ cwd: body.cwd, resume: typeof body.resume === "string" ? body.resume : undefined, title: body.title });
+            const talk = new Talk({ cwd: body.cwd, session_id: typeof body.session_id === "string" ? body.session_id : undefined, title: typeof body.title === "string" ? body.title : undefined });
             return send(200, await talk.start(body.sdp));
           } catch (e) {
             const code = e instanceof LiveError ? e.code : "talk_failed";
             return send(code === "no_key" ? 409 : 502, { error: code, message: e instanceof Error ? e.message : String(e) });
           }
         }
-        const t = url.pathname.match(/^\/talk\/([0-9a-f-]{36})\/(answer|interrupt|close)$/);
+        // Answers and Stop go to the session (web.ts); the voice only ends here.
+        const t = url.pathname.match(/^\/talk\/([0-9a-f-]{36})\/close$/);
         if (t) {
           const talk = getTalk(t[1]);
           if (!talk) return send(404, { error: "not_found" });
-          if (t[2] === "answer") return send(200, { ok: talk.answer(String(body.ask_id), body.allow === true) });
-          if (t[2] === "interrupt") await talk.interrupt();
-          else talk.end("The person ended the conversation.");
+          talk.end("The person ended the conversation.");
           return send(200, { ok: true });
         }
         if (url.pathname === "/archive") {
@@ -118,11 +116,13 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
         return send(404, { error: "not_found" });
       }
       if (req.method !== "GET") return send(405, { error: "method_not_allowed" });
+      // The voice is in the web app now.
       if (url.pathname === "/voice") {
-        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
-        return res.end(readFileSync(VOICE_PAGE));
+        const q = new URLSearchParams(url.search);
+        q.set("voice", "1");
+        res.writeHead(302, { location: `/?${q}` });
+        return res.end();
       }
-      if (url.pathname === "/talk/targets") return send(200, targets(db));
       const ev = url.pathname.match(/^\/talk\/([0-9a-f-]{36})\/events$/);
       if (ev) {
         const talk = getTalk(ev[1]);

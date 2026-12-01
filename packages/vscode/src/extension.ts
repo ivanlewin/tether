@@ -95,7 +95,9 @@ function openVoice(cwd?: string, session?: string) {
   const q = new URLSearchParams();
   if (cwd) q.set("cwd", cwd);
   if (session) q.set("session", session);
-  return vscode.env.openExternal(vscode.Uri.parse(`${daemonUrl()}/voice${q.size ? "?" + q : ""}`));
+  q.set("voice", "1");
+  // The web app opens the session (or a new one in the folder) and starts the voice.
+  return vscode.env.openExternal(vscode.Uri.parse(`${daemonUrl()}/?${q}`));
 }
 
 async function pickSort(sidebar: SidebarProvider) {

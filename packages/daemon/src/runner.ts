@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { ClaudeRun, type Ask, type ClaudeEvent } from "./claude.ts";
 import { liveProcesses, type Live } from "./live.ts";
+import { VOICE_MARK } from "./transcript.ts";
 
 // A run with nothing to do ends after this long; the next message resumes the session.
 const IDLE_CLOSE_MS = 15 * 60 * 1000;
@@ -23,6 +24,23 @@ export class RunError extends Error {
     this.code = code;
   }
 }
+
+// Added to Claude Code's own system prompt in every run (it stays the full Claude Code prompt).
+const TETHER_PROMPT = `# Tether
+
+The person uses this session through Tether, a companion app on their Mac and their phone. They can
+type, or talk to you through Tether's voice mode.
+
+Messages that start with "${VOICE_MARK.trim()}" come from the voice mode. A voice assistant turned the person's speech
+into text for you, and it speaks your replies to them in its own words. For those messages:
+
+- Expect transcription mistakes, filler words and unfinished sentences. When a risky request is
+  unclear, ask one short question instead of guessing.
+- Start the final message of the turn with a short spoken-style summary: one to three plain
+  sentences that say what you did or found and what comes next. Details can follow below it.
+- In that summary, no code, tables, long lists, file paths or ids: the person hears it. They can
+  see your full reply on screen.
+- They do not watch your tool calls, so say anything they must know (a failure, a decision you made).`;
 
 // Listeners per session id, so a page that is open before a run starts gets its events.
 const watchers = new Map<string, Set<Listener>>();
@@ -46,6 +64,7 @@ class Run {
     this.claude = new ClaudeRun({
       cwd,
       resume,
+      appendSystemPrompt: TETHER_PROMPT,
       onEvent: (e) => {
         if (e.type === "started") {
           this.id ??= e.session_id;
