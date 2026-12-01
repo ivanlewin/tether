@@ -43,11 +43,11 @@ function session(db: DatabaseSync, id: string): Session | undefined {
   }
 }
 
-type Activity = { pid: number; status: string | null; entrypoint: string | null; bridge: string | null } | null;
+type Activity = { pid: number; status: string | null; entrypoint: string | null } | null;
 
 function activity(id: string, live: Live[] = liveProcesses()): Activity {
   const p = live.find((x) => x.session_id === id);
-  return p ? { pid: p.pid, status: p.status, entrypoint: p.entrypoint, bridge: p.bridge } : null;
+  return p ? { pid: p.pid, status: p.status, entrypoint: p.entrypoint } : null;
 }
 
 // The items before `before` (an item id), at most `limit`, and whether older ones exist.
@@ -96,7 +96,7 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
   }
 
   if (url.pathname === "/live") {
-    send(200, { live: liveProcesses().map((p) => ({ session_id: p.session_id, status: p.status, entrypoint: p.entrypoint, bridge: p.bridge })) });
+    send(200, { live: liveProcesses().map((p) => ({ session_id: p.session_id, status: p.status, entrypoint: p.entrypoint })) });
     return true;
   }
 

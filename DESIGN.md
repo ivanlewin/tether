@@ -293,13 +293,10 @@ The person asked: why not have a VS Code session open in VS Code and in the web 
   interactive terminal session only; "through the Agent SDK, Claude Code ignores the flag", and the
   VS Code panel is an SDK host.
 - **Plan:**
-  1. Done. Remote Control on for VS Code sessions (the person's toggle): every session is also live
-     in the Claude app and at claude.ai/code. The web app shows such a session live and links to it
-     ("Open in Claude", `https://claude.ai/code/<bridgeSessionId>`; the pid file has the id).
-  2. Done. Remote Control on for the sessions that Tether runs, when `remoteControlAtStartup` is
-     true in `~/.claude/settings.json`. An SDK process ignores that setting (tested in a sandbox), so
-     `ClaudeRun` sends the control request `remote_control` itself: `Query.enableRemoteControl(true)`,
-     the request the VS Code panel uses. It is in the SDK, but not in its public types.
+  1. Remote Control on for VS Code sessions (the person's toggle): every session is also live in the
+     Claude app and at claude.ai/code. The web app shows such a session live and links to it there.
+  2. Remote Control on for the sessions that Tether runs (test: the setting or `/remote-control`
+     in an SDK host), so a Tether session is also in the Claude app.
   3. "Continue here" in the web app: a one-click handoff from VS Code (end the idle VS Code process,
      then run the session here) and back ("Continue in VS Code"), for Tether's own text and voice.
 

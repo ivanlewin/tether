@@ -1,11 +1,9 @@
 // The sessions that the daemon runs itself (Agent SDK), one ClaudeRun per session, shared by the
 // web app and (later) voice. A session that another Claude Code process holds is not run here: two
 // writers fork a session (DESIGN.md, Phase 2 findings, 2). See DESIGN.md, "Web app".
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
 import { ClaudeRun, type Ask, type ClaudeEvent } from "./claude.ts";
 import { liveProcesses } from "./live.ts";
-import { CLAUDE_HOME } from "./indexer.ts";
 
 // A run with nothing to do ends after this long; the next message resumes the session.
 const IDLE_CLOSE_MS = 15 * 60 * 1000;
@@ -25,17 +23,6 @@ export class RunError extends Error {
 // Listeners per session id, so a page that is open before a run starts gets its events.
 const watchers = new Map<string, Set<Listener>>();
 
-// The person's own Remote Control setting (the /config toggle "Enable Remote Control for all
-// sessions"). Claude Code obeys it in the terminal and in VS Code; the SDK does not, so the run
-// turns Remote Control on itself.
-function remoteControlAtStartup(): boolean {
-  try {
-    return JSON.parse(readFileSync(join(CLAUDE_HOME, "settings.json"), "utf8")).remoteControlAtStartup === true;
-  } catch {
-    return false;
-  }
-}
-
 class Run {
   claude: ClaudeRun;
   cwd: string;
@@ -54,7 +41,6 @@ class Run {
     this.claude = new ClaudeRun({
       cwd,
       resume,
-      remoteControl: remoteControlAtStartup(),
       onEvent: (e) => {
         if (e.type === "started") {
           this.id ??= e.session_id;
