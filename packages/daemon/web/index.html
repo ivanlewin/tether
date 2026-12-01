@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tether</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/web/style.css">
+</head>
+<body>
+<aside id="side">
+  <div class="side-top">
+    <span class="brand">Tether</span>
+    <button class="icon only-narrow" id="closeSide" title="Close" aria-label="Close the session list">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
+  <label class="search">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="q" type="search" placeholder="Search all sessions" autocomplete="off" spellcheck="false">
+  </label>
+  <nav id="groups" aria-label="Sessions"></nav>
+</aside>
+
+<div id="main">
+  <header id="top">
+    <button class="icon only-narrow" id="openSide" title="Sessions" aria-label="Open the session list">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+    </button>
+    <div class="title-box">
+      <h1 id="title">Choose a session</h1>
+      <div id="where" class="where"></div>
+    </div>
+    <span id="act" class="pill" hidden></span>
+  </header>
+
+  <main id="scroller">
+    <div id="conv">
+      <div id="empty" class="empty">
+        <h2>Claude Code sessions</h2>
+        <p>Choose a session on the left to read the full conversation. A session that is open in VS Code updates live.</p>
+      </div>
+    </div>
+  </main>
+
+  <footer id="composer" hidden>
+    <div class="readonly">Read only for now. Messages and voice come in the next steps.</div>
+  </footer>
+</div>
+
+<script type="module" src="/web/app.js"></script>
+</body>
+</html>

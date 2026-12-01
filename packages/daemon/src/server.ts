@@ -12,6 +12,7 @@ import { setArchived } from "./archive.ts";
 import { getUsage } from "./usage.ts";
 import { Talk, getTalk, targets } from "./talk.ts";
 import { LiveError } from "./gptlive.ts";
+import { handleWeb } from "./web.ts";
 
 const VOICE_PAGE = new URL("../voice/index.html", import.meta.url);
 
@@ -69,6 +70,8 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
     const allowed = [`127.0.0.1:${port}`, `localhost:${port}`];
     if (!allowed.includes(req.headers.host ?? "")) return send(403, { error: "forbidden_host" });
     try {
+      // The web app (DESIGN.md, "Web app").
+      if (handleWeb(db, req, res, url)) return;
       if (req.method === "POST") {
         if (req.headers[WRITE_HEADER] !== "1") return send(403, { error: "forbidden" });
         const body = await readJson(req);
