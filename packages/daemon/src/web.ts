@@ -2,12 +2,15 @@
 // serves the page and the conversation (read and live). See DESIGN.md, "Web app".
 import type { DatabaseSync } from "node:sqlite";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { extname, normalize } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { transcript, type Item } from "./transcript.ts";
 import { liveProcesses, type Live } from "./live.ts";
 import { SESSION_COLUMNS, type SessionSummary } from "./search.ts";
+import { indexFile, CLAUDE_PROJECTS } from "./indexer.ts";
+import { resolveRepos } from "./repo.ts";
+import { send as sendMessage, subscribe, stateOf, interrupt, answer, RunError } from "./runner.ts";
 
 const WEB_DIR = fileURLToPath(new URL("../web/", import.meta.url));
 const TYPES: Record<string, string> = {
@@ -26,7 +29,18 @@ const PING_MS = 25_000;
 type Session = SessionSummary & { path: string };
 
 function session(db: DatabaseSync, id: string): Session | undefined {
-  return db.prepare(`select ${SESSION_COLUMNS}, s.path from sessions s where s.id = ?`).get(id) as Session | undefined;
+  const get = () => db.prepare(`select ${SESSION_COLUMNS}, s.path from sessions s where s.id = ?`).get(id) as Session | undefined;
+  const s = get();
+  if (s) return s;
+  // A session that started a moment ago: the watcher has not indexed its file yet.
+  for (const dir of readdirSync(CLAUDE_PROJECTS)) {
+    const path = join(CLAUDE_PROJECTS, dir, `${id}.jsonl`);
+    if (existsSync(path)) {
+      indexFile(db, path);
+      resolveRepos(db);
+      return get();
+    }
+  }
 }
 
 type Activity = { pid: number; status: string | null; entrypoint: string | null } | null;
@@ -47,13 +61,27 @@ function page(items: Item[], before: string | null, limit = PAGE): { items: Item
   return { items: items.slice(start, end), more: start > 0 };
 }
 
-// Returns true when it answered the request.
+// Returns true when it answered the request (or will answer it).
 export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerResponse, url: URL): boolean {
-  if (req.method !== "GET") return false;
   const send = (status: number, body: unknown) => {
     res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
     res.end(JSON.stringify(body));
   };
+  if (req.method === "POST") {
+    const action = url.pathname.match(/^\/sessions\/([0-9a-f-]{36})\/(interrupt|answer)$/);
+    if (url.pathname !== "/run" && !action) return false;
+    // The same rule as every other write: a header that a cross-site page cannot send.
+    if (req.headers["x-tether"] !== "1") {
+      send(403, { error: "forbidden" });
+      return true;
+    }
+    void post(req, action, send).catch((e) => {
+      if (e instanceof RunError) send(e.code === "held" ? 409 : e.code === "bad_request" || e.code === "no_folder" ? 400 : 502, { error: e.code, message: e.message });
+      else send(500, { error: "internal", message: e instanceof Error ? e.message : String(e) });
+    });
+    return true;
+  }
+  if (req.method !== "GET") return false;
 
   if (url.pathname === "/" || url.pathname.startsWith("/web/")) {
     const rel = url.pathname === "/" ? "index.html" : url.pathname.slice("/web/".length);
@@ -84,13 +112,34 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
     send(200, { session: s, activity: activity(s.id), ...page(transcript(s.path), url.searchParams.get("before"), limit) });
     return true;
   }
-  live(s, req, res);
+  live(db, s, req, res);
   return true;
 }
 
+async function post(req: IncomingMessage, action: RegExpMatchArray | null, send: (status: number, body: unknown) => void) {
+  let body: any = {};
+  try {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    body = raw ? JSON.parse(raw) : {};
+  } catch {
+    throw new RunError("bad_request", "The body is not JSON.");
+  }
+  if (!action) {
+    if (typeof body.cwd !== "string" || typeof body.text !== "string") throw new RunError("bad_request", "cwd and text are required.");
+    const session_id = await sendMessage({ cwd: body.cwd, session_id: typeof body.session_id === "string" ? body.session_id : undefined, text: body.text });
+    return send(200, { session_id });
+  }
+  const [, id, what] = action;
+  if (what === "interrupt") return send(200, { ok: await interrupt(id) });
+  const answers = body.answers && typeof body.answers === "object" ? (body.answers as Record<string, string>) : undefined;
+  send(200, { ok: answer(id, String(body.ask_id), body.allow === true, typeof body.text === "string" ? body.text : undefined, answers) });
+}
+
 // Server-sent events for one open session: "reset" (the last page), then "items" (new or changed
-// items, and the ids that left the branch), "activity" (the Claude Code process that holds it).
-function live(s: Session, req: IncomingMessage, res: ServerResponse) {
+// items, and the ids that left the branch), "activity" (the Claude Code process that holds it),
+// "run" (the daemon's own run of it: busy, open questions; null when it has none), "error".
+function live(db: DatabaseSync, s: Session, req: IncomingMessage, res: ServerResponse) {
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
   const emit = (type: string, data: unknown) => res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
 
@@ -119,6 +168,12 @@ function live(s: Session, req: IncomingMessage, res: ServerResponse) {
       const size = statSync(s.path).size;
       if (size === lastSize) return;
       lastSize = size;
+      // The index learns the title and the folder of a new session after its first records.
+      const fresh = session(db, s.id);
+      if (fresh && JSON.stringify(fresh) !== JSON.stringify(s)) {
+        s = fresh;
+        emit("session", s);
+      }
       const all = transcript(s.path);
       const tail = all.slice(-WINDOW);
       const changed: Item[] = [];
@@ -136,11 +191,21 @@ function live(s: Session, req: IncomingMessage, res: ServerResponse) {
       // The file can be replaced while it is read; the next poll reads it again.
     }
   };
+  emit("run", stateOf(s.id));
+  const stop = subscribe(s.id, (e, state) => {
+    if (e.type === "error") emit("error", { message: e.message });
+    if (e.type === "closed") emit("run", null);
+    else if (["busy", "idle", "ask", "asked", "done", "error", "started"].includes(e.type)) emit("run", state);
+    // Claude Code writes the file as it goes; read it now, not at the next poll.
+    if (e.type === "text" || e.type === "tool" || e.type === "done") setTimeout(poll, 50);
+  });
+
   const timer = setInterval(poll, POLL_MS);
   const ping = setInterval(() => res.write(": ping\n\n"), PING_MS);
   poll();
   req.on("close", () => {
     clearInterval(timer);
     clearInterval(ping);
+    stop();
   });
 }

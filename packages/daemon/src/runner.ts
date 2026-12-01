@@ -1,0 +1,155 @@
+// The sessions that the daemon runs itself (Agent SDK), one ClaudeRun per session, shared by the
+// web app and (later) voice. A session that another Claude Code process holds is not run here: two
+// writers fork a session (DESIGN.md, Phase 2 findings, 2). See DESIGN.md, "Web app".
+import { existsSync } from "node:fs";
+import { ClaudeRun, type Ask, type ClaudeEvent } from "./claude.ts";
+import { liveProcesses } from "./live.ts";
+
+// A run with nothing to do ends after this long; the next message resumes the session.
+const IDLE_CLOSE_MS = 15 * 60 * 1000;
+const START_TIMEOUT_MS = 60_000;
+
+export type RunState = { busy: boolean; asks: Ask[]; error: string | null };
+type Listener = (e: ClaudeEvent, state: RunState) => void;
+
+export class RunError extends Error {
+  code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+// Listeners per session id, so a page that is open before a run starts gets its events.
+const watchers = new Map<string, Set<Listener>>();
+
+class Run {
+  claude: ClaudeRun;
+  cwd: string;
+  id: string | null;
+  asks = new Map<string, Ask>();
+  error: string | null = null;
+  private idleTimer: NodeJS.Timeout | null = null;
+  private started: Promise<string>;
+
+  constructor(cwd: string, resume: string | undefined) {
+    this.cwd = cwd;
+    this.id = resume ?? null;
+    let ok!: (id: string) => void, fail!: (e: Error) => void;
+    this.started = new Promise<string>((a, b) => ((ok = a), (fail = b)));
+    if (resume) ok(resume);
+    this.claude = new ClaudeRun({
+      cwd,
+      resume,
+      onEvent: (e) => {
+        if (e.type === "started") {
+          this.id ??= e.session_id;
+          ok(e.session_id);
+        }
+        if (e.type === "error") this.error = e.message;
+        if (e.type === "closed") fail(new RunError("closed", this.error ?? "Claude Code ended before the session started."));
+        if (e.type === "busy") this.error = null;
+        if (e.type === "ask") this.asks.set(e.ask.id, e.ask);
+        if (e.type === "asked") this.asks.delete(e.id);
+        if (e.type === "closed") this.asks.clear();
+        if (e.type === "idle" || e.type === "done") this.armIdle();
+        if (e.type === "busy") this.disarmIdle();
+        if (e.type === "closed") this.onClosed();
+        const state = this.state();
+        for (const l of (this.id && watchers.get(this.id)) || []) l(e, state);
+      },
+    });
+  }
+
+  onClosed = () => {};
+
+  state(): RunState {
+    return { busy: this.claude.busy, asks: [...this.asks.values()], error: this.error };
+  }
+
+  sessionId(): Promise<string> {
+    return Promise.race([
+      this.started,
+      new Promise<string>((_, b) => setTimeout(() => b(new RunError("start_timeout", "Claude Code did not start in time.")), START_TIMEOUT_MS)),
+    ]);
+  }
+
+  private armIdle() {
+    this.disarmIdle();
+    this.idleTimer = setTimeout(() => {
+      if (!this.claude.busy && this.asks.size === 0) this.claude.close();
+    }, IDLE_CLOSE_MS);
+  }
+
+  private disarmIdle() {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = null;
+  }
+}
+
+const runs = new Map<string, Run>();
+
+export function getRun(session_id: string): Run | undefined {
+  return runs.get(session_id);
+}
+
+// The Claude Code process that holds a session, when it is not one of the daemon's runs.
+export function heldBy(session_id: string): { pid: number; entrypoint: string | null } | null {
+  if (runs.has(session_id)) return null;
+  const p = liveProcesses().find((x) => x.session_id === session_id);
+  return p ? { pid: p.pid, entrypoint: p.entrypoint } : null;
+}
+
+// Sends a message to a session (resumed when needed), or starts a new session in `cwd`.
+// Returns the session id.
+export async function send(opts: { cwd: string; session_id?: string; text: string }): Promise<string> {
+  const text = opts.text.trim();
+  if (!text) throw new RunError("bad_request", "The message is empty.");
+  if (!existsSync(opts.cwd)) throw new RunError("no_folder", `${opts.cwd} does not exist.`);
+  if (opts.session_id) {
+    const other = heldBy(opts.session_id);
+    if (other) throw new RunError("held", `This session is open in another Claude Code (process ${other.pid}). Close it there first.`);
+    let run = runs.get(opts.session_id);
+    if (!run) run = track(new Run(opts.cwd, opts.session_id), opts.session_id);
+    run.claude.send(text);
+    return opts.session_id;
+  }
+  const run = new Run(opts.cwd, undefined);
+  run.claude.send(text);
+  const id = await run.sessionId();
+  track(run, id);
+  return id;
+}
+
+function track(run: Run, id: string): Run {
+  runs.set(id, run);
+  run.onClosed = () => {
+    if (runs.get(id) === run) runs.delete(id);
+  };
+  return run;
+}
+
+export function subscribe(session_id: string, l: Listener): () => void {
+  let set = watchers.get(session_id);
+  if (!set) watchers.set(session_id, (set = new Set()));
+  set.add(l);
+  return () => {
+    set.delete(l);
+    if (!set.size && watchers.get(session_id) === set) watchers.delete(session_id);
+  };
+}
+
+export function stateOf(session_id: string): RunState | null {
+  return runs.get(session_id)?.state() ?? null;
+}
+
+export async function interrupt(session_id: string): Promise<boolean> {
+  const run = runs.get(session_id);
+  if (!run) return false;
+  await run.claude.interrupt();
+  return true;
+}
+
+export function answer(session_id: string, ask_id: string, allow: boolean, text?: string, answers?: Record<string, string>): boolean {
+  return runs.get(session_id)?.claude.answer(ask_id, allow, text, answers) ?? false;
+}

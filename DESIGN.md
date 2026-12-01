@@ -248,6 +248,16 @@ the first client of phase 2.
   thinking, tool (call + result, an Edit as a diff), notice (compaction, errors, interrupts).
 - Live: an SSE stream per open session sends changed items (the file is polled) and the activity
   from the pid file (busy, idle, waiting), also for sessions that VS Code runs.
+- Routes (`web.ts`): `GET /` and `/web/*` (the page), `GET /sessions/:id/transcript?before=&limit=`
+  (older items), `GET /sessions/:id/live` (SSE: `reset`, `items`, `session`, `activity`, `run`,
+  `error`), `GET /live` (open Claude Code processes, for the sidebar dots), `POST /run {cwd,
+  session_id?, text}` (send a message; without `session_id` it starts a new session and returns its
+  id), `POST /sessions/:id/interrupt`, `POST /sessions/:id/answer {ask_id, allow, text?, answers?}`.
+  POSTs need `x-tether: 1`, as all writes.
+- Runs (`runner.ts`): one `ClaudeRun` per session that the daemon runs, with the person's own
+  settings and login. A run with nothing to do for 15 minutes ends; the next message resumes the
+  session. A session that another process holds (VS Code, a terminal) is read only in the page, and
+  `/run` refuses it (409 `held`).
 - Slices:
   1. Sidebar (groups and search from `/groups`) and the full conversation, live, read only.
   2. A text box: `runner.ts` keeps one `ClaudeRun` per session that the daemon runs; prompt,

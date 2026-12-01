@@ -121,8 +121,39 @@ button { font: inherit; color: inherit; }
 .diff .file { color: var(--muted); padding-bottom: 4px; }
 .cut { font-size: 12px; color: var(--faint); }
 
-#composer { border-top: 1px solid var(--line); padding: 12px 20px calc(12px + env(safe-area-inset-bottom, 0px)); }
-.readonly { max-width: 800px; margin: 0 auto; color: var(--muted); font-size: 13px; text-align: center; }
+#composer { padding: 0 20px calc(14px + env(safe-area-inset-bottom, 0px)); }
+.dock { max-width: 800px; margin: 0 auto; display: grid; gap: 8px; }
+.box { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 10px 8px 14px; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
+.box:focus-within { border-color: var(--faint); }
+.box.off { opacity: 0.55; }
+#text { width: 100%; border: 0; outline: 0; resize: none; background: transparent; color: var(--fg); font: inherit; line-height: 1.5; max-height: 40vh; padding: 0; display: block; }
+.bar { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.status { flex: 1; font-size: 12.5px; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status.error { color: var(--err); }
+.round { width: 30px; height: 30px; border-radius: 50%; border: 0; display: grid; place-items: center; cursor: pointer; flex: none; }
+.round svg { width: 16px; height: 16px; }
+.round.go { background: var(--fg); color: var(--bg); }
+.round.go:disabled { background: var(--sunk); color: var(--faint); cursor: default; }
+.round.stop { background: var(--accent-soft); color: var(--accent); }
+.held { font-size: 13px; color: var(--muted); background: var(--sunk); border-radius: 10px; padding: 8px 12px; }
+.msg-user.pending { opacity: 0.6; }
+
+/* Questions and permission requests from Claude Code. */
+.ask { background: var(--card); border: 1px solid var(--accent); border-radius: 12px; padding: 12px 14px; display: grid; gap: 8px; }
+.ask .q { font-weight: 600; }
+.ask .what { font: 12.5px/1.5 var(--mono); background: var(--sunk); border-radius: 8px; padding: 6px 9px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; overflow: auto; }
+.ask .opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.ask .opt { border: 1px solid var(--line); background: var(--bg); border-radius: 99px; padding: 4px 12px; cursor: pointer; font-size: 13px; }
+.ask .opt[aria-pressed="true"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+.ask .btns { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ask .hint { font-size: 12px; color: var(--muted); }
+.btn.primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+.ask input[type=text] { font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; background: var(--bg); color: var(--fg); min-width: 0; flex: 1; }
+.shead .add { margin-left: 4px; width: 20px; height: 20px; border: 0; border-radius: 5px; background: transparent; color: var(--faint); display: none; place-items: center; cursor: pointer; flex: none; padding: 0; }
+.shead:hover .add { display: grid; }
+.shead .add:hover { background: var(--sel); color: var(--fg); }
+.shead .add svg { width: 13px; height: 13px; }
+@media (hover: none) { .shead .add { display: grid; } }
 
 /* --- Markdown ----------------------------------------------------------------------------------- */
 .md > :first-child { margin-top: 0; }

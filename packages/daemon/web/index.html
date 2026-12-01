@@ -44,7 +44,22 @@
   </main>
 
   <footer id="composer" hidden>
-    <div class="readonly">Read only for now. Messages and voice come in the next steps.</div>
+    <div class="dock">
+      <div id="asks"></div>
+      <div id="held" class="held" hidden></div>
+      <form id="form" class="box">
+        <textarea id="text" rows="1" placeholder="Message Claude Code" autocomplete="off"></textarea>
+        <div class="bar">
+          <span id="status" class="status"></span>
+          <button type="button" id="stop" class="round stop" title="Stop (Esc)" aria-label="Stop Claude Code" hidden>
+            <svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+          </button>
+          <button type="submit" id="go" class="round go" title="Send (Enter)" aria-label="Send" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+          </button>
+        </div>
+      </form>
+    </div>
   </footer>
 </div>
 

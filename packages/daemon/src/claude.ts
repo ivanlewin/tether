@@ -88,14 +88,15 @@ export class ClaudeRun {
     return [...this.pending.values()][0]?.ask ?? null;
   }
 
-  answer(id: string, allow: boolean, text?: string): boolean {
+  // `answers`: one answer per question text (the web app); without it, `text` answers all (voice).
+  answer(id: string, allow: boolean, text?: string, answers?: Record<string, string>): boolean {
     const p = this.pending.get(id);
     if (!p) return false;
     this.pending.delete(id);
     if (p.ask.kind === "question") {
       // AskUserQuestion takes the answers in its input, keyed by question text.
-      const answers = Object.fromEntries(p.ask.questions.map((q) => [q.question, text ?? ""]));
-      p.resolve(allow ? { behavior: "allow", updatedInput: { ...p.input, answers } } : { behavior: "deny", message: text || "The person did not answer." });
+      const all = answers ?? Object.fromEntries(p.ask.questions.map((q) => [q.question, text ?? ""]));
+      p.resolve(allow ? { behavior: "allow", updatedInput: { ...p.input, answers: all } } : { behavior: "deny", message: text || "The person did not answer." });
     } else {
       p.resolve(allow ? { behavior: "allow", updatedInput: p.input } : { behavior: "deny", message: text ? `The person said: ${text}` : "The person denied this." });
     }

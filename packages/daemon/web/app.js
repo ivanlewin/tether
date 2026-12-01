@@ -74,6 +74,14 @@ function renderGroups() {
       const sh = el("div", "shead" + (s.exists ? "" : " gone"));
       sh.innerHTML = SVG.chev + (s.kind === "branch" ? SVG.branch : SVG.folder);
       sh.append(el("span", "name", s.name), el("span", "n", `${s.sessions.length} · ${ago(s.updated_at)}`));
+      if (s.exists) {
+        const add = el("button", "add");
+        add.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
+        add.title = `New session in ${home(s.path)}`;
+        add.setAttribute("aria-label", add.title);
+        add.onclick = (e) => { e.stopPropagation(); newSession(s.path, true); document.body.classList.remove("side-open"); };
+        sh.appendChild(add);
+      }
       sh.onclick = () => {
         if (isOpen) { closed.add(skey); closed.delete("o:" + skey); } else { closed.delete(skey); closed.add("o:" + skey); }
         renderGroups();
@@ -132,16 +140,27 @@ $("closeSide").onclick = () => document.body.classList.remove("side-open");
 const conv = $("conv"), scroller = $("scroller");
 const nodes = new Map(); // item id → element
 let es = null, firstId = null, more = false;
+let sess = null; // the open session's summary
+let act = null; // the Claude Code process that has the session open
+let run = null; // the daemon's own run of it: { busy, asks, error }
+let newCwd = null; // the folder of a new session that has no message yet
+let pending = []; // messages sent and not yet in the transcript
+let startedIn = null; // the folder of a session that this page started (the index may not know it yet)
 
-function open(id, push) {
-  if (push) history.pushState(null, "", `/?session=${id}`);
+function open(id, push, replace) {
+  if (push) history[replace ? "replaceState" : "pushState"](null, "", `/?session=${id}`);
   current = id;
+  newCwd = null;
+  startedIn = null;
+  sess = null; act = null; run = null; pending = [];
   renderGroups();
   es?.close();
   nodes.clear();
   firstId = null;
   conv.replaceChildren();
   $("composer").hidden = false;
+  setStatus("");
+  compose();
   $("title").textContent = "Loading…";
   $("where").textContent = "";
   $("act").hidden = true;
@@ -149,10 +168,14 @@ function open(id, push) {
   es.addEventListener("reset", (m) => reset(JSON.parse(m.data)));
   es.addEventListener("items", (m) => upsert(JSON.parse(m.data).items));
   es.addEventListener("activity", (m) => setActivity(JSON.parse(m.data)));
+  es.addEventListener("session", (m) => { header(JSON.parse(m.data)); loadGroups(); });
+  es.addEventListener("run", (m) => { run = JSON.parse(m.data); compose(); });
+  es.addEventListener("error", (m) => { if (m.data) setStatus(JSON.parse(m.data).message, true); });
   es.onerror = () => { if (es.readyState === EventSource.CLOSED) $("where").textContent = "The live connection closed."; };
 }
 
 function header(s) {
+  sess = s;
   $("title").textContent = s.title;
   document.title = `${s.title} · Tether`;
   const branch = s.git_branch && !(s.cwd || "").endsWith("/" + s.git_branch) ? s.git_branch : null;
@@ -165,6 +188,8 @@ function setActivity(a) {
   p.className = "pill " + (a?.status || "");
   const where = { "claude-vscode": "VS Code", cli: "a terminal", "sdk-ts": "Tether", "sdk-py": "an SDK app" }[a?.entrypoint] || "Claude Code";
   p.textContent = !a ? "Not running" : a.status === "busy" ? `Working in ${where}` : a.status === "waiting" ? `Waiting for you in ${where}` : `Open in ${where}`;
+  act = a;
+  compose();
 }
 
 function reset(d) {
@@ -175,6 +200,7 @@ function reset(d) {
   firstId = d.items[0]?.id ?? null;
   if (more) conv.appendChild(olderButton());
   for (const it of d.items) conv.appendChild(render(it));
+  settle(d.items);
   scroller.scrollTop = scroller.scrollHeight;
 }
 
@@ -205,6 +231,7 @@ function upsert(items) {
       old.replaceWith(node);
     } else conv.appendChild(node);
   }
+  settle(items);
   if (stick) scroller.scrollTop = scroller.scrollHeight;
 }
 
@@ -355,11 +382,207 @@ function diff(file, edits) {
   return box;
 }
 
+// --- composer ------------------------------------------------------------------------------------
+
+const text = $("text"), form = $("form");
+
+function setStatus(msg, error) {
+  const st = $("status");
+  st.textContent = msg || "";
+  st.classList.toggle("error", !!error);
+}
+
+// The composer follows who holds the session: nobody or this daemon → it can send; another Claude
+// Code (VS Code, a terminal) → read only, because two writers fork a session.
+function compose() {
+  const held = !newCwd && act && !run;
+  const h = $("held");
+  h.hidden = !held;
+  if (held) {
+    const where = { "claude-vscode": "VS Code", cli: "a terminal" }[act.entrypoint] || "another Claude Code";
+    h.textContent = `This session is open in ${where}. Close it there to continue here.`;
+  }
+  form.classList.toggle("off", !!held);
+  text.disabled = !!held;
+  const busy = !!run?.busy;
+  $("stop").hidden = !busy;
+  $("go").disabled = !!held || !text.value.trim();
+  if (!held && !$("status").classList.contains("error")) setStatus(busy ? "Claude Code is working. A new message waits for its turn." : run?.error ? "" : "");
+  if (run?.error) setStatus(run.error, true);
+  renderAsks(run?.asks || []);
+}
+
+function grow() {
+  text.style.height = "auto";
+  text.style.height = Math.min(text.scrollHeight, innerHeight * 0.4) + "px";
+  $("go").disabled = text.disabled || !text.value.trim();
+}
+text.addEventListener("input", grow);
+text.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && run?.busy) { e.preventDefault(); stop(); }
+});
+$("stop").onclick = stop;
+
+function post(path, body) {
+  return fetch(path, { method: "POST", headers: { "x-tether": "1", "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
+}
+
+async function stop() {
+  if (current) await post(`/sessions/${current}/interrupt`);
+}
+
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const msg = text.value.trim();
+  if (!msg || text.disabled) return;
+  const cwd = newCwd || sess?.cwd || startedIn;
+  if (!cwd) return setStatus("The folder of this session is not known yet. Try again in a moment.", true);
+  text.value = "";
+  grow();
+  setStatus(newCwd ? "Starting Claude Code…" : "");
+  const bubble = el("div", "msg-user pending", msg);
+  pending.push({ text: msg, node: bubble });
+  conv.appendChild(bubble);
+  $("empty")?.remove();
+  scroller.scrollTop = scroller.scrollHeight;
+  const r = await post("/run", { cwd, session_id: newCwd ? undefined : current, text: msg }).catch(() => null);
+  const j = r ? await r.json().catch(() => ({})) : { message: "The Tether daemon does not answer." };
+  if (!r?.ok) {
+    bubble.remove();
+    pending = pending.filter((p) => p.node !== bubble);
+    text.value = msg;
+    grow();
+    setStatus(j.message || `Error ${r?.status}`, true);
+    return;
+  }
+  setStatus("");
+  if (newCwd) {
+    // The new session has an id now: open it, and keep the message on screen until it is in the file.
+    const keep = pending;
+    open(j.session_id, true, true);
+    startedIn = cwd;
+    pending = keep;
+    for (const p of pending) conv.appendChild(p.node);
+    loadGroups();
+  }
+});
+
+// A message sent from here shows at once; it leaves when the same text is in the transcript.
+function settle(items) {
+  for (const it of items) {
+    if (it.kind !== "user") continue;
+    const i = pending.findIndex((p) => p.text === it.text.trim());
+    if (i >= 0) { pending[i].node.remove(); pending.splice(i, 1); }
+  }
+  for (const p of pending) conv.appendChild(p.node);
+}
+
+function newSession(cwd, push) {
+  if (push) history.pushState(null, "", `/?cwd=${encodeURIComponent(cwd)}`);
+  es?.close(); es = null;
+  current = null; sess = null; act = null; run = null; pending = [];
+  newCwd = cwd;
+  renderGroups();
+  nodes.clear();
+  conv.replaceChildren();
+  const empty = el("div", "empty");
+  empty.id = "empty";
+  empty.append(el("h2", null, "New session"), el("p", null, `Claude Code starts in ${home(cwd)} when you send the first message.`));
+  conv.appendChild(empty);
+  $("title").textContent = "New session";
+  document.title = "New session · Tether";
+  $("where").textContent = home(cwd);
+  $("act").hidden = true;
+  $("composer").hidden = false;
+  setStatus("");
+  compose();
+  text.focus();
+}
+
+// --- questions and permission requests -----------------------------------------------------------
+
+let askKey = "";
+function renderAsks(asks) {
+  const key = asks.map((a) => a.id).join(",");
+  if (key === askKey) return;
+  askKey = key;
+  $("asks").replaceChildren(...asks.map(askCard));
+  if (asks.length) scroller.scrollTop = scroller.scrollHeight;
+}
+
+function askCard(a) {
+  const box = el("div", "ask");
+  const reply = (body) => post(`/sessions/${current}/answer`, { ask_id: a.id, ...body });
+  if (a.kind === "permission") {
+    box.append(el("div", "q", `Claude Code asks to use ${toolName(a.tool)}`), el("div", "what", a.what.replace(/`/g, "")));
+    const why = el("input");
+    why.type = "text";
+    why.placeholder = "Optional: tell Claude what to do instead";
+    const yes = el("button", "btn primary", "Allow"), no = el("button", "btn", "Deny");
+    yes.onclick = () => reply({ allow: true });
+    no.onclick = () => reply({ allow: false, text: why.value.trim() || undefined });
+    why.addEventListener("keydown", (e) => { if (e.key === "Enter") no.click(); });
+    const btns = el("div", "btns");
+    btns.append(yes, no, why);
+    box.appendChild(btns);
+    return box;
+  }
+  // AskUserQuestion: one choice per question (several when multiSelect), or text of your own.
+  const picked = a.questions.map(() => new Set());
+  const own = a.questions.map(() => null);
+  const submit = el("button", "btn primary", "Answer");
+  const ready = () => a.questions.every((q, i) => picked[i].size || own[i]?.value.trim());
+  const refresh = () => (submit.disabled = !ready());
+  a.questions.forEach((q, i) => {
+    box.appendChild(el("div", "q", q.question));
+    const opts = el("div", "opts");
+    for (const o of q.options) {
+      const b = el("button", "opt", o);
+      b.setAttribute("aria-pressed", "false");
+      b.onclick = () => {
+        if (!q.multiSelect) { picked[i].clear(); opts.querySelectorAll(".opt").forEach((x) => x.setAttribute("aria-pressed", "false")); }
+        if (picked[i].has(o)) picked[i].delete(o); else picked[i].add(o);
+        b.setAttribute("aria-pressed", String(picked[i].has(o)));
+        // One question with one choice: the click is the answer.
+        if (a.questions.length === 1 && !q.multiSelect) send();
+        refresh();
+      };
+      opts.appendChild(b);
+    }
+    const other = el("input");
+    other.type = "text";
+    other.placeholder = "Or write your own answer";
+    other.addEventListener("input", refresh);
+    other.addEventListener("keydown", (e) => { if (e.key === "Enter" && ready()) send(); });
+    own[i] = other;
+    opts.appendChild(other);
+    box.appendChild(opts);
+  });
+  const send = () => {
+    const answers = {};
+    a.questions.forEach((q, i) => (answers[q.question] = own[i].value.trim() || [...picked[i]].join(", ")));
+    reply({ allow: true, answers });
+  };
+  submit.onclick = send;
+  const skip = el("button", "btn", "Skip");
+  skip.onclick = () => reply({ allow: false, text: "The person skipped the question." });
+  const btns = el("div", "btns");
+  btns.append(submit, skip);
+  box.appendChild(btns);
+  refresh();
+  return box;
+}
+
 // --- start ---------------------------------------------------------------------------------------
 
 function fromUrl() {
-  const id = new URLSearchParams(location.search).get("session");
+  const p = new URLSearchParams(location.search);
+  const id = p.get("session"), cwd = p.get("cwd");
   if (id && id !== current) open(id, false);
+  else if (!id && cwd && cwd !== newCwd) newSession(cwd, false);
 }
 window.addEventListener("popstate", fromUrl);
 await loadGroups();
