@@ -268,6 +268,38 @@ the first client of phase 2.
   4. Voice fixes: the word split between delegations, the transcription language. Then the handoff
      from VS Code (close the panel, then continue here).
 
+## One session in two places (research, 2026-12-01)
+
+The person asked: why not have a VS Code session open in VS Code and in the web app at the same time?
+
+- **What breaks:** a session is one Claude Code process that writes the JSONL. A second process on
+  the same session forks it (Phase 2 findings, 2: one turn was lost with no error). The VS Code
+  panel's process takes input only from its panel.
+- **The supported way is Remote Control.** "Work from both surfaces at once: … send messages from
+  your terminal, browser, and phone interchangeably" (docs, remote-control). The VS Code extension
+  supports it (`/rc`, or "Enable Remote Control for all sessions"; `remoteControlAtStartup`).
+  Clients: claude.ai/code, the Claude iOS and Android apps, Claude Desktop. While it is connected,
+  the transcript is stored on Anthropic's servers. Today no session on this Mac has it on (no
+  `bridgeSessionId` in the pid files).
+- **Tether cannot be one more Remote Control client in a supported way.** The client protocol
+  exists (`@anthropic-ai/claude-agent-sdk/browser`: SSE on `/v1/code/sessions/{id}/events/stream`,
+  POST `/events`), but Remote Control sessions are "elevated": a client needs the account's OAuth
+  token, an enrolled trusted-device credential, and, for a session bound to this Mac, events signed
+  with the Mac's device key. Tether would have to borrow Claude Code's own credentials and signing.
+  That is a security boundary, undocumented, and alpha; Tether does not do it. The SDK's `/bridge`
+  export is the worker side: it registers a new worker and supersedes the running one (close 4090),
+  so it would take the session away from VS Code.
+- **Channels do not fit:** they push `<channel>` events (not the person's prompts) into an
+  interactive terminal session only; "through the Agent SDK, Claude Code ignores the flag", and the
+  VS Code panel is an SDK host.
+- **Plan:**
+  1. Remote Control on for VS Code sessions (the person's toggle): every session is also live in the
+     Claude app and at claude.ai/code. The web app shows such a session live and links to it there.
+  2. Remote Control on for the sessions that Tether runs (test: the setting or `/remote-control`
+     in an SDK host), so a Tether session is also in the Claude app.
+  3. "Continue here" in the web app: a one-click handoff from VS Code (end the idle VS Code process,
+     then run the session here) and back ("Continue in VS Code"), for Tether's own text and voice.
+
 ## Status (2026-11-27)
 
 Done: phase 1 (daemon, incremental index with a byte offset per file, search, sidebar, grouping,
