@@ -189,6 +189,7 @@ function setActivity(a) {
   const where = { "claude-vscode": "VS Code", cli: "a terminal", "sdk-ts": "Tether", "sdk-py": "an SDK app" }[a?.entrypoint] || "Claude Code";
   p.textContent = !a ? "Not running" : a.status === "busy" ? `Working in ${where}` : a.status === "waiting" ? `Waiting for you in ${where}` : `Open in ${where}`;
   act = a;
+  for (const f of conv.querySelectorAll(".foot.waiting")) f.textContent = waitingText();
   compose();
 }
 
@@ -271,8 +272,15 @@ function build(it) {
       d.appendChild(det);
       return d;
     }
-    case "thinking":
-    case "tool": {
+    case "tool":
+      if (it.name === "AskUserQuestion" && Array.isArray(it.input?.questions)) return questionRecord(it);
+      if (it.name === "ExitPlanMode" && typeof it.input?.plan === "string") {
+        const d = el("div", "plan");
+        d.append(el("div", "label", it.result?.error ? "Plan (not accepted)" : "Plan"), markdown(it.input.plan));
+        return d;
+      }
+    // falls through
+    case "thinking": {
       const det = el("details", "row " + it.kind + (it.kind === "tool" ? (!it.result ? " pending" : it.result.error ? " err" : "") : ""));
       const sum = el("summary");
       if (it.kind === "thinking") sum.append(el("span", "what", "Thinking"));
@@ -407,7 +415,7 @@ function compose() {
   const busy = !!run?.busy;
   $("stop").hidden = !busy;
   $("go").disabled = !!held || !text.value.trim();
-  if (!held && !$("status").classList.contains("error")) setStatus(busy ? "Claude Code is working. A new message waits for its turn." : run?.error ? "" : "");
+  if (!held && !$("status").classList.contains("error")) setStatus(run?.asks?.length ? "Claude Code waits for your answer." : busy ? "Claude Code is working. A new message waits for its turn." : "");
   if (run?.error) setStatus(run.error, true);
   renderAsks(run?.asks || []);
 }
@@ -502,6 +510,59 @@ function newSession(cwd, push) {
   text.focus();
 }
 
+// --- questions -----------------------------------------------------------------------------------
+
+// One question with its options, as Claude Code shows it. `pick(i)` makes the options buttons.
+function questionBlock(q, opts) {
+  const box = el("div", "qq");
+  if (q.header) box.appendChild(el("span", "chip", q.header));
+  box.appendChild(el("div", "qt", q.question));
+  const list = el("div", "opts");
+  q.options.forEach((label, i) => {
+    const o = el(opts.pick ? "button" : "div", "opt" + (q.multiSelect ? " multi" : "") + (opts.chosen?.has(label) ? " chosen" : ""));
+    if (opts.pick) { o.type = "button"; o.setAttribute("aria-pressed", "false"); o.onclick = () => opts.pick(i, o); }
+    o.append(el("span", "tick"), el("span", "l", label));
+    if (q.descriptions?.[i]) o.appendChild(el("span", "d", q.descriptions[i]));
+    list.appendChild(o);
+  });
+  box.appendChild(list);
+  return box;
+}
+
+const asQuestion = (q) => ({
+  question: String(q.question ?? ""),
+  header: String(q.header ?? ""),
+  multiSelect: !!q.multiSelect,
+  options: (q.options || []).map((o) => String(o?.label ?? o)),
+  descriptions: (q.options || []).map((o) => String(o?.description ?? "")),
+});
+
+const waitingText = () => {
+  const where = act && !run ? { "claude-vscode": " in VS Code", cli: " in the terminal" }[act.entrypoint] || "" : "";
+  return `Waiting for an answer${where}.`;
+};
+
+// An AskUserQuestion call in the conversation, with the answer when there is one.
+function questionRecord(it) {
+  const card = el("div", "qcard" + (it.result ? "" : " open-q"));
+  // The result reads: Your questions have been answered: "question"="answer", ...
+  const answers = new Map();
+  for (const m of (it.result?.text || "").matchAll(/"((?:[^"\\]|\\.)*)"="((?:[^"\\]|\\.)*)"/g)) answers.set(m[1], m[2]);
+  for (const raw of it.input.questions) {
+    const q = asQuestion(raw);
+    const a = answers.get(q.question);
+    const chosen = new Set(a == null ? [] : q.options.filter((o) => a === o || a.split(", ").includes(o)));
+    card.appendChild(questionBlock(q, { chosen }));
+    if (a != null && !chosen.size) {
+      const own = el("div", "own");
+      own.append(el("b", null, "Answer: "), document.createTextNode(a));
+      card.appendChild(own);
+    }
+  }
+  if (!it.result) card.appendChild(el("div", "foot waiting", waitingText())); else if (!answers.size) card.appendChild(el("div", "foot", it.result.text || "Not answered."));
+  return card;
+}
+
 // --- questions and permission requests -----------------------------------------------------------
 
 let askKey = "";
@@ -509,6 +570,8 @@ function renderAsks(asks) {
   const key = asks.map((a) => a.id).join(",");
   if (key === askKey) return;
   askKey = key;
+  // A question that this page can answer shows only in the composer.
+  document.body.classList.toggle("answering", asks.some((a) => a.kind === "question"));
   $("asks").replaceChildren(...asks.map(askCard));
   if (asks.length) scroller.scrollTop = scroller.scrollHeight;
 }
@@ -531,41 +594,45 @@ function askCard(a) {
     return box;
   }
   // AskUserQuestion: one choice per question (several when multiSelect), or text of your own.
+  box.classList.add("qcard");
   const picked = a.questions.map(() => new Set());
-  const own = a.questions.map(() => null);
+  const own = [];
   const submit = el("button", "btn primary", "Answer");
-  const ready = () => a.questions.every((q, i) => picked[i].size || own[i]?.value.trim());
+  const ready = () => a.questions.every((q, i) => picked[i].size || own[i].value.trim());
   const refresh = () => (submit.disabled = !ready());
-  a.questions.forEach((q, i) => {
-    box.appendChild(el("div", "q", q.question));
-    const opts = el("div", "opts");
-    for (const o of q.options) {
-      const b = el("button", "opt", o);
-      b.setAttribute("aria-pressed", "false");
-      b.onclick = () => {
-        if (!q.multiSelect) { picked[i].clear(); opts.querySelectorAll(".opt").forEach((x) => x.setAttribute("aria-pressed", "false")); }
-        if (picked[i].has(o)) picked[i].delete(o); else picked[i].add(o);
-        b.setAttribute("aria-pressed", String(picked[i].has(o)));
-        // One question with one choice: the click is the answer.
-        if (a.questions.length === 1 && !q.multiSelect) send();
-        refresh();
-      };
-      opts.appendChild(b);
-    }
-    const other = el("input");
-    other.type = "text";
-    other.placeholder = "Or write your own answer";
-    other.addEventListener("input", refresh);
-    other.addEventListener("keydown", (e) => { if (e.key === "Enter" && ready()) send(); });
-    own[i] = other;
-    opts.appendChild(other);
-    box.appendChild(opts);
-  });
   const send = () => {
     const answers = {};
     a.questions.forEach((q, i) => (answers[q.question] = own[i].value.trim() || [...picked[i]].join(", ")));
     reply({ allow: true, answers });
   };
+  a.questions.forEach((q, i) => {
+    const block = questionBlock(q, {
+      pick: (k, button) => {
+        const label = q.options[k];
+        if (!q.multiSelect) {
+          picked[i].clear();
+          block.querySelectorAll(".opt").forEach((x) => x.setAttribute("aria-pressed", "false"));
+        }
+        if (picked[i].has(label)) picked[i].delete(label); else picked[i].add(label);
+        button.setAttribute("aria-pressed", String(picked[i].has(label)));
+        own[i].value = "";
+        // One question with one choice: the click is the answer.
+        if (a.questions.length === 1 && !q.multiSelect) send();
+        refresh();
+      },
+    });
+    const other = el("input");
+    other.type = "text";
+    other.placeholder = "Other: write your own answer";
+    other.addEventListener("input", () => {
+      if (other.value.trim()) { picked[i].clear(); block.querySelectorAll(".opt").forEach((x) => x.setAttribute("aria-pressed", "false")); }
+      refresh();
+    });
+    other.addEventListener("keydown", (e) => { if (e.key === "Enter" && ready()) send(); });
+    own[i] = other;
+    block.appendChild(other);
+    box.appendChild(block);
+  });
   submit.onclick = send;
   const skip = el("button", "btn", "Skip");
   skip.onclick = () => reply({ allow: false, text: "The person skipped the question." });

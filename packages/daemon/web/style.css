@@ -16,6 +16,7 @@
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { height: 100%; }
 body {
   margin: 0; background: var(--bg); color: var(--fg);
@@ -142,9 +143,30 @@ button { font: inherit; color: inherit; }
 .ask { background: var(--card); border: 1px solid var(--accent); border-radius: 12px; padding: 12px 14px; display: grid; gap: 8px; }
 .ask .q { font-weight: 600; }
 .ask .what { font: 12.5px/1.5 var(--mono); background: var(--sunk); border-radius: 8px; padding: 6px 9px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; overflow: auto; }
-.ask .opts { display: flex; flex-wrap: wrap; gap: 6px; }
-.ask .opt { border: 1px solid var(--line); background: var(--bg); border-radius: 99px; padding: 4px 12px; cursor: pointer; font-size: 13px; }
-.ask .opt[aria-pressed="true"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+/* A question from Claude Code (AskUserQuestion): in the composer to answer, in the conversation
+   with the answer. */
+.qcard { border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 12px 14px; display: grid; gap: 12px; margin: 6px 0; }
+.ask.qcard { border-color: var(--accent); max-height: 55vh; overflow: auto; }
+.qcard .qq { display: grid; gap: 6px; }
+.qcard .chip { justify-self: start; font-size: 11.5px; font-weight: 600; color: var(--muted); background: var(--sunk); border-radius: 6px; padding: 1px 7px; }
+.qcard .qt { font-weight: 600; overflow-wrap: break-word; }
+.qcard .opts { display: grid; gap: 4px; }
+.qcard .opt { display: grid; grid-template-columns: 18px 1fr; gap: 2px 10px; align-items: start; text-align: left; border: 1px solid transparent; background: transparent; border-radius: 9px; padding: 7px 9px; font: inherit; color: var(--fg); }
+.qcard button.opt { cursor: pointer; }
+.qcard button.opt:hover { background: var(--hover); }
+.qcard .opt .tick { width: 16px; height: 16px; margin-top: 2px; border: 1.5px solid var(--faint); border-radius: 50%; display: grid; place-items: center; }
+.qcard .opt.multi .tick { border-radius: 4px; }
+.qcard .opt[aria-pressed="true"], .qcard .opt.chosen { border-color: var(--accent); background: var(--accent-soft); }
+.qcard .opt[aria-pressed="true"] .tick, .qcard .opt.chosen .tick { border-color: var(--accent); background: var(--accent); box-shadow: inset 0 0 0 2.5px var(--card); }
+.qcard .opt .l { font-weight: 550; }
+.qcard .opt .d { grid-column: 2; font-size: 12.5px; color: var(--muted); }
+.qcard .own { color: var(--fg); font-size: 13px; padding: 4px 9px; }
+.qcard .own b { color: var(--muted); font-weight: 500; }
+.qcard .foot { font-size: 12.5px; color: var(--muted); }
+.qcard input[type=text] { font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; background: var(--bg); color: var(--fg); margin-left: 28px; }
+body.answering .qcard.open-q { display: none; }
+.plan { border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 12px 16px; margin: 6px 0; }
+.plan > .label { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--faint); margin-bottom: 6px; }
 .ask .btns { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .ask .hint { font-size: 12px; color: var(--muted); }
 .btn.primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }

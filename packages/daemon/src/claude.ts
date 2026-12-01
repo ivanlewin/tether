@@ -10,7 +10,7 @@ const CLAUDE_BIN = process.env.TETHER_CLAUDE_BIN ?? join(homedir(), ".local", "b
 
 export type Ask =
   | { kind: "permission"; id: string; tool: string; what: string }
-  | { kind: "question"; id: string; questions: { question: string; options: string[]; multiSelect: boolean }[] };
+  | { kind: "question"; id: string; questions: { question: string; header: string; options: string[]; descriptions: string[]; multiSelect: boolean }[] };
 
 export type ClaudeEvent =
   | { type: "started"; session_id: string; model: string; permission_mode: string }
@@ -144,7 +144,9 @@ export class ClaudeRun {
               id,
               questions: ((input.questions as any[]) ?? []).map((q) => ({
                 question: String(q.question ?? ""),
+                header: String(q.header ?? ""),
                 options: ((q.options as any[]) ?? []).map((o) => String(o.label ?? o)),
+                descriptions: ((q.options as any[]) ?? []).map((o) => String(o.description ?? "")),
                 multiSelect: Boolean(q.multiSelect),
               })),
             }
