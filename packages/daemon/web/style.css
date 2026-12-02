@@ -50,6 +50,7 @@ button { font: inherit; color: inherit; }
 .shead svg { width: 13px; height: 13px; flex: none; }
 .shead .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .shead.gone .name { text-decoration: line-through; }
+.ghead .badge, .shead .badge { flex: none; font-size: 10.5px; font-weight: 500; letter-spacing: 0; text-transform: none; padding: 0 6px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); line-height: 16px; }
 .chev { width: 10px; flex: none; transition: transform 120ms ease; color: var(--faint); }
 .closed > .ghead .chev, .closed > .shead .chev { transform: rotate(-90deg); }
 .closed > .items, .closed > .subs { display: none; }

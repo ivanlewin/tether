@@ -3,7 +3,7 @@
 import * as vscode from "vscode";
 import { SidebarProvider, type SortMode } from "./sidebar";
 import { UsageProvider } from "./usage";
-import { openApp, initApp } from "./app";
+import { openApp, initApp, connectSidebar, pushAppSettings } from "./app";
 import { consumePending, openSession, moveSessionTo, renameSession, trashSession, setArchived, tilde, DaemonError, type Session, type Result } from "./sessions";
 
 // What VS Code passes to a webview/context menu command: the element's data-vscode-context.
@@ -13,6 +13,14 @@ export function activate(context: vscode.ExtensionContext) {
   initApp(context);
   // A click on a session opens it in the Tether tab (the web app), with text and voice.
   const sidebar = new SidebarProvider(context, (s) => openApp({ session: s.id }));
+  connectSidebar({
+    settings: () => sidebar.settings(),
+    set: async (m) => {
+      if (m.sort === "recent" || m.sort === "name" || m.sort === "custom") await sidebar.setSort(m.sort);
+      if (typeof m.showDeleted === "boolean" && m.showDeleted !== sidebar.showDeleted) await sidebar.setShowDeleted(m.showDeleted);
+    },
+  });
+  sidebar.onSettings = () => void pushAppSettings();
   const usage = new UsageProvider(context);
   const sessionOf = (arg: MenuContext | undefined): Session | undefined =>
     arg?.sessionId ? sidebar.sessions.get(arg.sessionId) : undefined;

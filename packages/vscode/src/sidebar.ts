@@ -39,12 +39,29 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   private inflight?: AbortController;
   readonly sessions = new Map<string, Session>();
   knownFolders: string[] = [];
+  // Called when the order or the filter changes: the Tether tab follows the sidebar (app.ts).
+  onSettings: () => void = () => {};
 
   constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly onOpen: (s: Session) => void,
   ) {
-    context.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(() => this.refresh()));
+    context.subscriptions.push(
+      vscode.workspace.onDidChangeWorkspaceFolders(() => {
+        this.refresh();
+        this.onSettings();
+      }),
+    );
+  }
+
+  // How the sidebar orders and filters the groups, for the Tether tab.
+  async settings() {
+    return {
+      sort: this.sort,
+      order: this.context.globalState.get<string[]>(ORDER_KEY) ?? [],
+      showDeleted: this.showDeleted,
+      current: await this.currentCheckouts(),
+    };
   }
 
   resolveWebviewView(view: vscode.WebviewView) {
@@ -75,12 +92,14 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   async setShowDeleted(on: boolean) {
     await this.context.globalState.update(SHOW_DELETED_KEY, on);
     this.refresh();
+    this.onSettings();
   }
 
 
   async setSort(mode: SortMode) {
     await this.context.globalState.update(SORT_KEY, mode);
     this.refresh();
+    this.onSettings();
   }
 
   // The live (not archived) sessions of a group or subgroup, read fresh: during a search the
@@ -99,7 +118,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   }
 
   // Where the open workspace folders are: their group and checkout are pinned and opened.
-  private async currentCheckouts(): Promise<Checkout[]> {
+  async currentCheckouts(): Promise<Checkout[]> {
     const out: Checkout[] = [];
     for (const f of vscode.workspace.workspaceFolders ?? []) {
       try {
@@ -133,6 +152,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         await this.context.globalState.update(ORDER_KEY, m.order);
         await this.context.globalState.update(SORT_KEY, "custom");
         this.refresh();
+        this.onSettings();
         break;
       case "installAgent": {
         const t = vscode.window.createTerminal("Tether");

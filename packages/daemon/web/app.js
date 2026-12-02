@@ -60,12 +60,56 @@ async function loadLive() {
 
 // Sort and filter (the button at the top of the list), kept in this browser. Folders that no
 // longer exist (merged worktrees) are hidden unless the person shows them, or searches.
+// In the VS Code tab, the list follows the VS Code sidebar (the extension sends its settings): the
+// window's folders first, then the sidebar's order (recent, name, or the person's own drag order),
+// deleted folders last; a change here changes the sidebar too.
 let showDeleted = false, sortBy = "recent";
+let pins = []; // the checkouts of the VS Code window's folders: { repo_root, worktree, branch }
+let customOrder = []; // repo roots, in the order the person dragged them in the sidebar
 try {
   showDeleted = localStorage.getItem("tether.showDeleted") === "1";
   sortBy = localStorage.getItem("tether.sort") === "name" ? "name" : "recent";
 } catch {}
 function keep(k, v) { try { localStorage.setItem(k, v); } catch {} }
+if (EMBED === "vscode") {
+  document.querySelector("[data-sort=custom]").hidden = false;
+  addEventListener("message", (e) => {
+    const m = e.data;
+    if (e.source !== parent || m?.type !== "sidebar") return;
+    if (["recent", "name", "custom"].includes(m.sort)) sortBy = m.sort;
+    customOrder = Array.isArray(m.order) ? m.order : [];
+    showDeleted = m.showDeleted === true;
+    if (Array.isArray(m.current)) pins = m.current;
+    if (data) renderGroups();
+    if (!$("filterMenu").hidden) menu(true);
+  });
+  parent.postMessage({ type: "ready" }, "*");
+}
+// Until the extension answers (or outside VS Code with ?workspace=): the given folder is pinned.
+if (WORKSPACE) {
+  fetch(`/resolve?cwd=${encodeURIComponent(WORKSPACE)}`).then((r) => r.json()).then((c) => {
+    if (!pins.length && c?.repo_root) { pins = [c]; if (data) renderGroups(); }
+  }).catch(() => {});
+}
+
+function orderGroups(groups, searching) {
+  const isPin = (g) => pins.some((c) => c.repo_root === g.repo_root);
+  const pinned = groups.filter(isPin);
+  const rest = groups.filter((g) => !isPin(g));
+  if (!searching) {
+    if (sortBy === "name") rest.sort((a, b) => a.name.localeCompare(b.name));
+    else if (sortBy === "custom") {
+      // Groups not placed yet (a new repo) go first, as in the sidebar.
+      const rank = new Map(customOrder.map((r, i) => [r, i]));
+      rest.sort((a, b) => (rank.get(a.repo_root) ?? -1) - (rank.get(b.repo_root) ?? -1));
+    }
+  }
+  return [...pinned, ...rest.filter((g) => g.exists !== false), ...rest.filter((g) => g.exists === false)];
+}
+
+function isPinnedSub(g, s) {
+  return pins.some((c) => c.repo_root === g.repo_root && (s.kind === "branch" ? c.worktree === c.repo_root && s.branch === c.branch : s.path === c.worktree));
+}
 
 const filterBtn = $("filter"), filterMenu = $("filterMenu");
 function menu(open) {
@@ -80,8 +124,11 @@ filterMenu.onclick = (e) => {
   e.stopPropagation();
   const b = e.target.closest("button");
   if (!b) return;
-  if (b.dataset.sort) keep("tether.sort", (sortBy = b.dataset.sort));
-  else keep("tether.showDeleted", (showDeleted = !showDeleted) ? "1" : "0");
+  if (b.dataset.sort) sortBy = b.dataset.sort;
+  else showDeleted = !showDeleted;
+  if (sortBy !== "custom") keep("tether.sort", sortBy);
+  keep("tether.showDeleted", showDeleted ? "1" : "0");
+  if (EMBED === "vscode") parent.postMessage({ type: "settings", sort: sortBy, showDeleted }, "*");
   menu(true);
   renderGroups();
 };
@@ -141,13 +188,17 @@ function renderGroups() {
     hidden += g0.subgroups.length - subgroups.length;
     if (subgroups.length) groups.push({ ...g0, subgroups, count: subgroups.reduce((n, s) => n + s.sessions.length, 0) });
   }
-  if (sortBy === "name" && !searching) groups.sort((a, b) => a.name.localeCompare(b.name));
-  for (const g of groups) {
+  for (const g0 of orderGroups(groups, searching)) {
+    const subsOrdered = [...g0.subgroups.filter((s) => isPinnedSub(g0, s)), ...g0.subgroups.filter((s) => !isPinnedSub(g0, s) && s.exists !== false), ...g0.subgroups.filter((s) => !isPinnedSub(g0, s) && s.exists === false)];
+    const g = { ...g0, subgroups: subsOrdered };
+    const pinnedGroup = pins.some((c) => c.repo_root === g.repo_root);
     const gkey = "g:" + g.repo_root;
     const box = el("div", "group" + (closed.has(gkey) && !searching ? " closed" : ""));
     const head = el("div", "ghead");
     head.innerHTML = SVG.chev;
-    head.append(el("span", null, g.name), el("span", "n", String(g.count)));
+    head.append(el("span", null, g.name));
+    if (pinnedGroup) head.appendChild(el("span", "badge", "current"));
+    head.appendChild(el("span", "n", String(g.count)));
     head.onclick = () => toggle(gkey);
     const subs = el("div", "subs");
     g.subgroups.forEach((s, i) => {
@@ -155,11 +206,14 @@ function renderGroups() {
       const hasCurrent = s.sessions.some((x) => x.id === current);
       // Open by default: the newest checkout of the repo, the one with the open session, and all
       // of them while searching. A click wins over the default.
-      const isOpen = searching || (closed.has(skey) ? false : closed.has("o:" + skey) || i === 0 || hasCurrent);
+      const pinnedSub = isPinnedSub(g, s);
+      const isOpen = searching || (closed.has(skey) ? false : closed.has("o:" + skey) || i === 0 || hasCurrent || pinnedSub);
       const sb = el("div", "sub" + (isOpen ? "" : " closed"));
       const sh = el("div", "shead" + (s.exists ? "" : " gone"));
       sh.innerHTML = SVG.chev + (s.kind === "branch" ? SVG.branch : SVG.folder);
-      sh.append(el("span", "name", s.name), el("span", "n", `${s.sessions.length} · ${ago(s.updated_at)}`));
+      sh.append(el("span", "name", s.name));
+      if (pinnedSub) sh.appendChild(el("span", "badge", "current"));
+      sh.appendChild(el("span", "n", `${s.sessions.length} · ${ago(s.updated_at)}`));
       if (s.exists) {
         const add = el("button", "add");
         add.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';

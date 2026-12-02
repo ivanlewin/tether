@@ -7,6 +7,17 @@ import { daemonUrl } from "./sessions";
 let panel: vscode.WebviewPanel | undefined;
 let extensionUri: vscode.Uri;
 
+// The sidebar's order and filter (sidebar.ts): the page sorts its list the same way, and a change
+// in the page's Sort and filter menu changes the sidebar too.
+type Bridge = { settings: () => Promise<unknown>; set: (m: { sort?: unknown; showDeleted?: unknown }) => Promise<void> };
+let bridge: Bridge | undefined;
+export function connectSidebar(b: Bridge) {
+  bridge = b;
+}
+export async function pushAppSettings() {
+  if (panel && bridge) void panel.webview.postMessage({ type: "sidebar", ...((await bridge.settings()) as object) });
+}
+
 export function initApp(context: vscode.ExtensionContext) {
   extensionUri = context.extensionUri;
 }
@@ -36,6 +47,8 @@ export function openApp(target: { session?: string; cwd?: string } = {}) {
   panel.webview.onDidReceiveMessage((m) => {
     // A link in the page.
     if (m?.type === "open" && typeof m.url === "string" && /^https?:\/\//.test(m.url)) void vscode.env.openExternal(vscode.Uri.parse(m.url));
+    if (m?.type === "ready") void pushAppSettings();
+    if (m?.type === "settings") void bridge?.set(m);
   });
 }
 
@@ -62,6 +75,7 @@ function html(webview: vscode.Webview, src: string): string {
         window.dispatchEvent(new KeyboardEvent("keyup", { key: k.key, code: k.code, keyCode: k.keyCode, shiftKey: k.shiftKey, altKey: k.altKey, ctrlKey: k.ctrlKey, metaKey: k.metaKey, bubbles: true, cancelable: true }));
       } else vscode.postMessage(e.data);
     } else if (e.data?.type === "navigate") app.src = e.data.src;
+    else if (e.data?.type === "sidebar") app.contentWindow.postMessage(e.data, ${JSON.stringify(origin)});
   });
 </script>
 </body></html>`;
