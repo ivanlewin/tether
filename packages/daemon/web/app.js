@@ -782,8 +782,7 @@ function compose() {
   form.classList.remove("off");
   text.disabled = false;
   const busy = !!run?.busy;
-  $("stop").hidden = !busy;
-  $("go").disabled = !canSend();
+  sendOrStop();
   const talk = $("talk");
   talk.setAttribute("aria-pressed", String(voiceOn()));
   talk.disabled = !voiceOn() && (!!held || !(newCwd || sess?.cwd || startedIn));
@@ -797,7 +796,7 @@ function compose() {
 function grow() {
   text.style.height = "auto";
   text.style.height = Math.min(text.scrollHeight, innerHeight * 0.4) + "px";
-  $("go").disabled = text.disabled || !canSend();
+  sendOrStop();
 }
 text.addEventListener("input", grow);
 text.addEventListener("keydown", (e) => {
@@ -807,6 +806,19 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && run?.busy) { e.preventDefault(); stop(); }
 });
 $("stop").onclick = stop;
+
+// One button: Send when there is something to send (while Claude Code works, it goes to the queue);
+// Stop while Claude Code works and the box is empty. Esc stops too.
+function sendOrStop() {
+  const working = !!run?.busy;
+  const stopNow = working && !canSend();
+  $("stop").hidden = !stopNow;
+  $("go").hidden = stopNow;
+  $("go").disabled = text.disabled || !canSend();
+  const tip = working ? "Add to the queue (Enter)" : "Send (Enter)";
+  $("go").title = tip;
+  $("go").setAttribute("aria-label", working ? "Add to the queue" : "Send");
+}
 
 // --- attachments ---------------------------------------------------------------------------------
 // Pictures and files, pasted, dropped or picked, as in Claude Code. Each one uploads at once
@@ -889,7 +901,7 @@ function renderTray() {
     c.appendChild(x);
     return c;
   }));
-  $("go").disabled = text.disabled || !canSend();
+  sendOrStop();
 }
 
 function fileIcon() {
