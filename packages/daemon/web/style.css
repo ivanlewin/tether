@@ -356,3 +356,12 @@ body.answering .qcard.open-q { display: none; }
 .find .fold:disabled { color: var(--muted); cursor: default; }
 ::highlight(find) { background-color: color-mix(in srgb, #f5c542 45%, transparent); }
 ::highlight(find-current) { background-color: #f5a623; color: #111; }
+
+/* Up and down between the person's messages: a small pill above the composer, on the right. */
+#composer { position: relative; }
+.nav { position: absolute; right: 20px; bottom: 100%; margin-bottom: 10px; z-index: 5; display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.08); overflow: hidden; }
+.nav button { width: 32px; height: 30px; border: 0; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
+.nav button + button { border-top: 1px solid var(--line); }
+.nav button svg { width: 16px; height: 16px; }
+.nav button:hover:not(:disabled), .nav button:focus-visible { background: var(--sunk); color: var(--fg); outline: none; }
+.nav button:disabled { color: var(--faint); opacity: 0.5; cursor: default; }

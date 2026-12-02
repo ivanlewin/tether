@@ -518,6 +518,69 @@ function diff(file, edits) {
   return box;
 }
 
+// --- move between messages -----------------------------------------------------------------------
+// Up and down go to the person's previous and next message (the start of each turn); past the
+// last one, down goes to the newest part. At the top, up loads the earlier messages.
+
+const GAP = 16; // the message stops this far below the top of the view
+let navTick = 0;
+
+function anchors() {
+  return [...conv.querySelectorAll(":scope > .msg-user")];
+}
+
+function topOf(e) {
+  return e.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+}
+
+async function navMove(d) {
+  const list = anchors();
+  let to;
+  if (d < 0) {
+    to = list.filter((e) => topOf(e) < GAP - 4).at(-1);
+    if (!to) {
+      const older = conv.querySelector(".older");
+      if (older?.onclick) {
+        await older.onclick();
+        return navMove(-1);
+      }
+      return scroller.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  } else {
+    to = list.find((e) => topOf(e) > GAP + 4);
+    if (!to) return scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+  }
+  scroller.scrollTo({ top: scroller.scrollTop + topOf(to) - GAP, behavior: "smooth" });
+}
+
+function navState() {
+  cancelAnimationFrame(navTick);
+  navTick = requestAnimationFrame(() => {
+    const nav = $("nav");
+    const scrolls = scroller.scrollHeight > scroller.clientHeight + 40;
+    nav.hidden = !current || !scrolls;
+    if (nav.hidden) return;
+    const atTop = scroller.scrollTop < 4 && !conv.querySelector(".older");
+    const atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 4;
+    $("navUp").disabled = atTop;
+    $("navDown").disabled = atEnd;
+  });
+}
+
+$("navUp").onclick = () => navMove(-1);
+$("navDown").onclick = () => navMove(1);
+scroller.addEventListener("scroll", navState, { passive: true });
+new ResizeObserver(navState).observe(conv);
+document.addEventListener("keydown", (e) => {
+  if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || !current) return;
+  if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+  // In a text box with words in it, Option ↑ and ↓ move the cursor.
+  const t = e.target;
+  if (t.closest?.("input, select") || (t.tagName === "TEXTAREA" && t.value)) return;
+  e.preventDefault();
+  navMove(e.key === "ArrowUp" ? -1 : 1);
+});
+
 // --- find ----------------------------------------------------------------------------------------
 // Find in conversation, as in the Endless chat: Cmd F, "3 of 12", Enter and Shift Enter, Esc. It
 // searches what the page shows, folded steps too (it opens the fold of the current match), and
