@@ -566,23 +566,34 @@ function topOf(e) {
   return e.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
 }
 
+// The message that the last press chose. While the smooth scroll to it moves, the next press
+// counts from it, not from where the page is at that moment (that chose the same message again).
+let navAt = null;
+scroller.addEventListener("scrollend", () => (navAt = null));
+
 async function navMove(d) {
   const list = anchors();
+  const line = navAt?.isConnected ? topOf(navAt) : GAP;
   let to;
   if (d < 0) {
-    to = list.filter((e) => topOf(e) < GAP - 4).at(-1);
+    to = list.filter((e) => topOf(e) < line - 4).at(-1);
     if (!to) {
       const older = conv.querySelector(".older");
       if (older?.onclick) {
         await older.onclick();
         return navMove(-1);
       }
+      navAt = null;
       return scroller.scrollTo({ top: 0, behavior: "smooth" });
     }
   } else {
-    to = list.find((e) => topOf(e) > GAP + 4);
-    if (!to) return scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+    to = list.find((e) => topOf(e) > line + 4);
+    if (!to) {
+      navAt = null;
+      return scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+    }
   }
+  navAt = to;
   scroller.scrollTo({ top: scroller.scrollTop + topOf(to) - GAP, behavior: "smooth" });
 }
 
