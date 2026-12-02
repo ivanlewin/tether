@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { ClaudeRun, type Ask, type ClaudeEvent } from "./claude.ts";
 import { liveProcesses, type Live } from "./live.ts";
 import { VOICE_MARK } from "./transcript.ts";
+import { ATTACH_DIR, content, type Attachment } from "./attach.ts";
 
 // A run with nothing to do ends after this long; the next message resumes the session.
 const IDLE_CLOSE_MS = 15 * 60 * 1000;
@@ -65,6 +66,7 @@ class Run {
       cwd,
       resume,
       appendSystemPrompt: TETHER_PROMPT,
+      additionalDirectories: [ATTACH_DIR],
       onEvent: (e) => {
         if (e.type === "started") {
           this.id ??= e.session_id;
@@ -165,10 +167,10 @@ async function takeOver(p: Live): Promise<void> {
 }
 
 // Sends a message to a session (resumed when needed), or starts a new session in `cwd`.
-// Returns the session id.
-export async function send(opts: { cwd: string; session_id?: string; text: string }): Promise<string> {
-  const text = opts.text.trim();
-  if (!text) throw new RunError("bad_request", "The message is empty.");
+// Returns the session id. `attachments`: pictures and files from attach.ts.
+export async function send(opts: { cwd: string; session_id?: string; text: string; attachments?: Attachment[] }): Promise<string> {
+  if (!opts.text.trim() && !opts.attachments?.length) throw new RunError("bad_request", "The message is empty.");
+  const text = content(opts.text, opts.attachments ?? []);
   if (!existsSync(opts.cwd)) throw new RunError("no_folder", `${opts.cwd} does not exist.`);
   if (opts.session_id) {
     const other = heldBy(opts.session_id);

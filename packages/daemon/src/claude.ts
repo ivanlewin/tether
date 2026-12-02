@@ -31,6 +31,8 @@ export type ClaudeOptions = {
   resume?: string;
   // Added to Claude Code's own system prompt (it stays the full Claude Code prompt).
   appendSystemPrompt?: string;
+  // Folders outside cwd that Claude Code may read without asking (Tether's attachments).
+  additionalDirectories?: string[];
   // Default: the person's own default model.
   model?: string;
   // Default: the mode the person's settings give. Tests force "default" to see permission asks.
@@ -60,6 +62,7 @@ export class ClaudeRun {
       options: {
         cwd: opts.cwd,
         resume: opts.resume,
+        additionalDirectories: opts.additionalDirectories,
         model: opts.model,
         permissionMode: opts.permissionMode,
         pathToClaudeCodeExecutable: CLAUDE_BIN,
@@ -74,9 +77,10 @@ export class ClaudeRun {
     void this.read();
   }
 
-  send(text: string) {
+  // A string, or content blocks (pictures and text).
+  send(content: string | any[]) {
     if (this.ended) throw new Error("The Claude Code session has ended.");
-    this.inbox.push({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null });
+    this.inbox.push({ type: "user", message: { role: "user", content }, parent_tool_use_id: null });
     if (!this.busy) {
       this.busy = true;
       this.opts.onEvent({ type: "busy" });

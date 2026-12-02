@@ -3,6 +3,7 @@
 // DESIGN.md, "Web app".
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { describeTool } from "./claude.ts";
+import { FILES_MARK } from "./attach.ts";
 
 export type ToolResult = { text: string; error: boolean; truncated: boolean; images: number };
 
@@ -10,7 +11,7 @@ export type ToolResult = { text: string; error: boolean; truncated: boolean; ima
 export const VOICE_MARK = "[voice] ";
 
 export type Item =
-  | { id: string; kind: "user"; ts: string | null; text: string; images: number; voice?: true }
+  | { id: string; kind: "user"; ts: string | null; text: string; images: number; voice?: true; files?: string[] }
   | { id: string; kind: "command"; ts: string | null; name: string; args: string }
   | { id: string; kind: "assistant"; ts: string | null; text: string }
   | { id: string; kind: "thinking"; ts: string | null; text: string }
@@ -216,7 +217,22 @@ function userText(raw: string, ts: string | null, id: string): Item[] {
   if (!text) return [];
   if (/^\[Request interrupted by user/.test(text)) return [{ id, kind: "notice", ts, level: "info", text: "Interrupted" }];
   if (text.startsWith(VOICE_MARK)) return [{ id, kind: "user", ts, text: text.slice(VOICE_MARK.length).trim(), images: 0, voice: true }];
+  // Files attached in Tether: their paths follow FILES_MARK (attach.ts).
+  const at = text.lastIndexOf(FILES_MARK);
+  if (at >= 0) {
+    const files = text.slice(at + FILES_MARK.length).split("\n").map((l) => l.replace(/^- /, "").trim()).filter(Boolean);
+    return [{ id, kind: "user", ts, text: text.slice(0, at).trim(), images: 0, files }];
+  }
   return [{ id, kind: "user", ts, text, images: 0 }];
+}
+
+// The n-th picture in a user record (GET /sessions/:id/image/:uuid/:n).
+export function imageOf(path: string, uuid: string, n: number): { mime: string; data: Buffer } | null {
+  const content = load(path).recs.get(uuid)?.raw?.message?.content;
+  if (!Array.isArray(content)) return null;
+  const img = content.filter((b: any) => b?.type === "image" && b.source?.type === "base64")[n];
+  if (!img || !/^image\/(png|jpeg|gif|webp)$/.test(img.source.media_type)) return null;
+  return { mime: img.source.media_type, data: Buffer.from(img.source.data, "base64") };
 }
 
 // All items on the active branch, oldest first.

@@ -12,6 +12,8 @@ import { indexFile, CLAUDE_PROJECTS } from "./indexer.ts";
 import { resolveRepos } from "./repo.ts";
 import { send as sendMessage, subscribe, stateOf, interrupt, answer, RunError } from "./runner.ts";
 import { queueOf, shouldQueue, enqueue, act as queueAct, stopped, QueueError } from "./queue.ts";
+import { saveAttachment, attachments, AttachError, MAX_UPLOAD } from "./attach.ts";
+import { imageOf } from "./transcript.ts";
 
 const WEB_DIR = fileURLToPath(new URL("../web/", import.meta.url));
 const TYPES: Record<string, string> = {
@@ -70,14 +72,18 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
   };
   if (req.method === "POST") {
     const action = url.pathname.match(/^\/sessions\/([0-9a-f-]{36})\/(interrupt|answer|queue)$/);
-    if (url.pathname !== "/run" && !action) return false;
+    if (url.pathname !== "/run" && url.pathname !== "/attachments" && !action) return false;
     // The same rule as every other write: a header that a cross-site page cannot send.
     if (req.headers["x-tether"] !== "1") {
       send(403, { error: "forbidden" });
       return true;
     }
+    if (url.pathname === "/attachments") {
+      void upload(req, url, send).catch((e) => send(e instanceof AttachError ? 400 : 500, { error: "attachment", message: e instanceof Error ? e.message : String(e) }));
+      return true;
+    }
     void post(req, action, send).catch((e) => {
-      if (e instanceof QueueError) send(409, { error: "queue", message: e.message });
+      if (e instanceof QueueError || e instanceof AttachError) send(409, { error: e instanceof QueueError ? "queue" : "attachment", message: e.message });
       else if (e instanceof RunError) send(e.code === "held" ? 409 : e.code === "bad_request" || e.code === "no_folder" ? 400 : 502, { error: e.code, message: e.message });
       else send(500, { error: "internal", message: e instanceof Error ? e.message : String(e) });
     });
@@ -99,6 +105,19 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
 
   if (url.pathname === "/live") {
     send(200, { live: liveProcesses().map((p) => ({ session_id: p.session_id, status: p.status, entrypoint: p.entrypoint })) });
+    return true;
+  }
+
+  // A picture in a message of the session (the transcript only counts them).
+  const im = url.pathname.match(/^\/sessions\/([0-9a-f-]{36})\/image\/([0-9a-f-]{36})\/(\d+)$/);
+  if (im) {
+    const s = session(db, im[1]);
+    const img = s && existsSync(s.path) ? imageOf(s.path, im[2], Number(im[3])) : null;
+    if (!img) send(404, { error: "not_found" });
+    else {
+      res.writeHead(200, { "content-type": img.mime, "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff" });
+      res.end(img.data);
+    }
     return true;
   }
 
@@ -130,9 +149,10 @@ async function post(req: IncomingMessage, action: RegExpMatchArray | null, send:
   if (!action) {
     if (typeof body.cwd !== "string" || typeof body.text !== "string") throw new RunError("bad_request", "cwd and text are required.");
     const sid = typeof body.session_id === "string" ? body.session_id : undefined;
+    const files = attachments(body.attachments);
     // Claude Code is at work on it (here, in VS Code or in a terminal): the message waits its turn.
-    if (sid && shouldQueue(sid)) return send(200, { session_id: sid, queued: enqueue(sid, body.cwd, body.text) });
-    const session_id = await sendMessage({ cwd: body.cwd, session_id: sid, text: body.text });
+    if (sid && shouldQueue(sid)) return send(200, { session_id: sid, queued: enqueue(sid, body.cwd, body.text, files) });
+    const session_id = await sendMessage({ cwd: body.cwd, session_id: sid, text: body.text, attachments: files });
     return send(200, { session_id });
   }
   const [, id, what] = action;
@@ -141,11 +161,27 @@ async function post(req: IncomingMessage, action: RegExpMatchArray | null, send:
     return send(200, { ok: await interrupt(id) });
   }
   if (what === "queue") {
-    await queueAct(id, String(body.op), body);
+    await queueAct(id, String(body.op), { ...body, attachments: body.op === "restore" ? attachments(body.attachments?.map((x: any) => x?.id)) : undefined });
     return send(200, queueOf(id));
   }
   const answers = body.answers && typeof body.answers === "object" ? (body.answers as Record<string, string>) : undefined;
   send(200, { ok: answer(id, String(body.ask_id), body.allow === true, typeof body.text === "string" ? body.text : undefined, answers) });
+}
+
+// One attachment, as the raw body. Its name comes in x-name (URI-encoded), its type in content-type.
+async function upload(req: IncomingMessage, url: URL, send: (status: number, body: unknown) => void) {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_UPLOAD) throw new AttachError("The file is larger than 50 MB.");
+    chunks.push(chunk);
+  }
+  let name = "file";
+  try {
+    name = decodeURIComponent(String(req.headers["x-name"] ?? "file"));
+  } catch {}
+  send(200, saveAttachment(name, String(req.headers["content-type"] ?? "").split(";")[0].trim(), Buffer.concat(chunks)));
 }
 
 // Server-sent events for one open session: "reset" (the last page), then "items" (new or changed

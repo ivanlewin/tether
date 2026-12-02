@@ -340,7 +340,9 @@ function build(it) {
     case "user": {
       const d = el("div", "msg-user", it.text);
       if (it.voice) voiceMark(d);
-      if (it.images) d.appendChild(el("div", "img", `${it.images} image${it.images > 1 ? "s" : ""}`));
+      const uuid = it.id.split(":")[0];
+      const pics = Array.from({ length: it.images || 0 }, (_, n) => `/sessions/${current}/image/${uuid}/${n}`);
+      if (pics.length || it.files?.length) d.appendChild(attachView(pics, (it.files || []).map((p) => ({ name: p.split("/").pop(), title: p }))));
       return d;
     }
     case "command":
@@ -510,7 +512,7 @@ function compose() {
   text.disabled = false;
   const busy = !!run?.busy;
   $("stop").hidden = !busy;
-  $("go").disabled = !text.value.trim();
+  $("go").disabled = !canSend();
   const talk = $("talk");
   talk.setAttribute("aria-pressed", String(voiceOn()));
   talk.disabled = !voiceOn() && (!!held || !(newCwd || sess?.cwd || startedIn));
@@ -523,7 +525,7 @@ function compose() {
 function grow() {
   text.style.height = "auto";
   text.style.height = Math.min(text.scrollHeight, innerHeight * 0.4) + "px";
-  $("go").disabled = text.disabled || !text.value.trim();
+  $("go").disabled = text.disabled || !canSend();
 }
 text.addEventListener("input", grow);
 text.addEventListener("keydown", (e) => {
@@ -533,6 +535,167 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && run?.busy) { e.preventDefault(); stop(); }
 });
 $("stop").onclick = stop;
+
+// --- attachments ---------------------------------------------------------------------------------
+// Pictures and files, pasted, dropped or picked, as in Claude Code. Each one uploads at once
+// (attach.ts); the message names them. Pictures go to Claude Code as pictures; other files stay on
+// the Mac and Claude Code reads them from there.
+
+const IMG = /^image\/(png|jpeg|gif|webp)$/;
+// The API takes pictures of at most 5 MB, and sees no more than about this many pixels per side.
+const MAX_SIDE = 2000, MAX_IMG = 3.5 * 1024 * 1024;
+let atts = []; // { key, name, mime, url?, id?, state: "up" | "ok" | "err", error?, done }
+
+const canSend = () => !!text.value.trim() || atts.length > 0;
+
+// A large picture gets smaller before it goes (as Claude Code does).
+async function shrink(file) {
+  if (!IMG.test(file.type) || file.type === "image/gif") return file;
+  let bmp;
+  try { bmp = await createImageBitmap(file); } catch { return file; }
+  const scale = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
+  if (scale === 1 && file.size <= MAX_IMG) return file;
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * scale);
+  c.height = Math.round(bmp.height * scale);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  const encode = (type, q) => new Promise((r) => c.toBlob(r, type, q));
+  let blob = await encode(file.type === "image/png" ? "image/png" : "image/jpeg", 0.9);
+  if (!blob || blob.size > MAX_IMG) blob = await encode("image/jpeg", 0.85);
+  if (!blob) return file;
+  const name = blob.type === "image/jpeg" ? (file.name || "image").replace(/\.\w+$/, "") + ".jpg" : file.name;
+  return new File([blob], name, { type: blob.type });
+}
+
+function addFiles(list) {
+  for (const f of list) {
+    const a = { key: Math.random().toString(36).slice(2), name: f.name || "file", mime: f.type, state: "up" };
+    if (IMG.test(f.type)) a.url = URL.createObjectURL(f);
+    a.done = (async () => {
+      const file = await shrink(f);
+      const r = await fetch("/attachments", {
+        method: "POST",
+        headers: { "x-tether": "1", "content-type": file.type || "application/octet-stream", "x-name": encodeURIComponent(file.name || "file") },
+        body: file,
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.message || `Error ${r.status}`);
+      Object.assign(a, { id: j.id, name: j.name, state: "ok" });
+    })()
+      .catch((e) => {
+        a.state = "err";
+        a.error = e.message || String(e);
+        setStatus(`${a.name}: ${a.error}`, true);
+      })
+      .finally(renderTray);
+    atts.push(a);
+  }
+  renderTray();
+}
+
+function renderTray() {
+  const tray = $("tray");
+  tray.hidden = !atts.length;
+  tray.replaceChildren(...atts.map((a) => {
+    const c = el("div", "chip " + a.state + (a.url ? " pic" : ""));
+    c.title = a.state === "err" ? `${a.name}: ${a.error}` : a.name;
+    if (a.url) {
+      const img = el("img");
+      img.src = a.url;
+      img.alt = a.name;
+      c.appendChild(img);
+    } else c.append(fileIcon(), el("span", "name", a.name));
+    const x = el("button", "x", "×");
+    x.type = "button";
+    x.setAttribute("aria-label", `Remove ${a.name}`);
+    x.onclick = () => {
+      atts = atts.filter((b) => b !== a);
+      if (a.url) URL.revokeObjectURL(a.url);
+      renderTray();
+      text.focus();
+    };
+    c.appendChild(x);
+    return c;
+  }));
+  $("go").disabled = text.disabled || !canSend();
+}
+
+function fileIcon() {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 24 24");
+  s.setAttribute("fill", "none");
+  s.setAttribute("stroke", "currentColor");
+  s.setAttribute("stroke-width", "2");
+  s.setAttribute("stroke-linecap", "round");
+  s.setAttribute("stroke-linejoin", "round");
+  s.innerHTML = '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>';
+  return s;
+}
+
+// The pictures and files of a message: thumbnails (a click shows the picture large) and file names.
+function attachView(pics, files) {
+  const box = el("div", "atts");
+  for (const src of pics) {
+    const b = el("button", "pic");
+    b.type = "button";
+    b.setAttribute("aria-label", "Show the picture");
+    const img = el("img");
+    img.src = src;
+    img.alt = "";
+    img.loading = "lazy";
+    b.appendChild(img);
+    b.onclick = () => showPicture(src);
+    box.appendChild(b);
+  }
+  for (const f of files) {
+    const c = el("span", "chip ok");
+    c.title = f.title || f.name;
+    c.append(fileIcon(), el("span", "name", f.name));
+    box.appendChild(c);
+  }
+  return box;
+}
+
+function showPicture(src) {
+  const o = el("div", "lightbox");
+  o.setAttribute("role", "dialog");
+  o.setAttribute("aria-label", "Picture");
+  const img = el("img");
+  img.src = src;
+  o.appendChild(img);
+  const close = () => { o.remove(); document.removeEventListener("keydown", esc, true); };
+  const esc = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
+  o.onclick = close;
+  document.addEventListener("keydown", esc, true);
+  document.body.appendChild(o);
+}
+
+$("attach").onclick = () => $("files").click();
+$("files").onchange = () => {
+  addFiles([...$("files").files]);
+  $("files").value = "";
+  text.focus();
+};
+text.addEventListener("paste", (e) => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (!files.length) return;
+  e.preventDefault();
+  addFiles(files);
+});
+const dock = $("composer");
+dock.addEventListener("dragover", (e) => {
+  if (![...(e.dataTransfer?.types || [])].includes("Files")) return;
+  e.preventDefault();
+  form.classList.add("drop");
+});
+dock.addEventListener("dragleave", (e) => { if (!dock.contains(e.relatedTarget)) form.classList.remove("drop"); });
+dock.addEventListener("drop", (e) => {
+  form.classList.remove("drop");
+  if (!e.dataTransfer?.files?.length) return;
+  e.preventDefault();
+  addFiles([...e.dataTransfer.files]);
+  text.focus();
+});
 
 // --- voice ---------------------------------------------------------------------------------------
 
@@ -634,15 +797,24 @@ async function stop() {
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const msg = text.value.trim();
-  if (!msg || text.disabled) return;
+  if ((!msg && !atts.length) || text.disabled) return;
   const cwd = newCwd || sess?.cwd || startedIn;
   if (!cwd) return setStatus("The folder of this session is not known yet. Try again in a moment.", true);
+  if (atts.some((a) => a.state === "up")) {
+    setStatus("Uploading…");
+    await Promise.all(atts.map((a) => a.done));
+  }
+  if (atts.some((a) => a.state === "err")) return setStatus("An attachment did not upload. Remove it, then send again.", true);
+  const sent = atts;
+  atts = [];
+  renderTray();
   text.value = "";
   grow();
   // A message that will wait shows in the queue, not in the conversation.
   const waits = !newCwd && queueLikely();
   setStatus(newCwd ? "Starting Claude Code…" : !waits && act && !run ? "Moving the session from VS Code…" : "");
   const bubble = el("div", "msg-user pending", msg);
+  if (sent.length) bubble.appendChild(attachView(sent.filter((a) => a.url).map((a) => a.url), sent.filter((a) => !a.url).map((a) => ({ name: a.name }))));
   const show = () => {
     pending.push({ text: msg, node: bubble });
     conv.appendChild(bubble);
@@ -654,10 +826,12 @@ form.addEventListener("submit", async (e) => {
     pending = pending.filter((p) => p.node !== bubble);
   };
   if (!waits) show();
-  const r = await post("/run", { cwd, session_id: newCwd ? undefined : current, text: msg }).catch(() => null);
+  const r = await post("/run", { cwd, session_id: newCwd ? undefined : current, text: msg, attachments: sent.map((a) => a.id) }).catch(() => null);
   const j = r ? await r.json().catch(() => ({})) : { message: "The Tether daemon does not answer." };
   if (!r?.ok) {
     hide();
+    atts = [...sent, ...atts];
+    renderTray();
     text.value = msg;
     grow();
     setStatus(j.message || `Error ${r?.status}`, true);
@@ -842,7 +1016,7 @@ function renderQueue() {
       save.type = "button";
       const commit = async () => {
         const t = ta.value.trim();
-        if (!t) return;
+        if (!t && !e.attachments?.length) return;
         if (await queueOp("edit", { id: e.id, text: t }, "Queue updated")) {
           editing = null;
           renderQueue();
@@ -859,8 +1033,11 @@ function renderQueue() {
       requestAnimationFrame(() => { if (document.activeElement !== ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } });
       return;
     }
-    const t = el("p", "qtext", e.text);
-    t.title = e.text;
+    const files = e.attachments || [];
+    const more = files.length ? `${files.length} attachment${files.length > 1 ? "s" : ""}` : "";
+    const t = el("p", "qtext", e.text || more);
+    if (e.text && more) t.appendChild(el("span", "qmore", ` · ${more}`));
+    t.title = [e.text, ...files.map((f) => f.name)].filter(Boolean).join("\n");
     const acts = el("div", "qacts");
     if (entries.length > 1) {
       acts.append(
@@ -880,7 +1057,7 @@ function renderQueue() {
           const u = { entry: e, index: i, session: current, cwd: sess?.cwd || startedIn };
           showToast("Queued message removed", "Undo", async () => {
             if (u.session !== current) return;
-            await queueOp("restore", { id: u.entry.id, text: u.entry.text, index: u.index, cwd: u.cwd }, "Message restored. Queue paused");
+            await queueOp("restore", { id: u.entry.id, text: u.entry.text, attachments: u.entry.attachments, index: u.index, cwd: u.cwd }, "Message restored. Queue paused");
           });
         }
       }, !!editing),

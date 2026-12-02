@@ -291,6 +291,15 @@ the first client of phase 2.
   settings and login. A run with nothing to do for 15 minutes ends; the next message resumes the
   session. A message to a session that is busy (Tether's own run at work or waiting for an answer,
   VS Code at work, a terminal, another SDK app) goes to the queue.
+- Attachments (`attach.ts`, 2026-12-02), as in Claude Code: paste, drop or pick pictures and files
+  in the composer. Each one uploads at once (`POST /attachments`, the raw body, its name in
+  `x-name`) to `attachments/<id>/` next to the index; `/run` and the queue take their ids. Pictures
+  (PNG, JPEG, GIF, WebP up to 5 MB; the page makes a picture larger than 2000 px smaller) go as
+  image blocks, as Claude Code sends a pasted picture. Other files stay on disk, and the message
+  ends with "Attached files (from Tether):" and their paths; the runs have that folder in
+  `additionalDirectories`, so Claude Code reads them without asking. The page shows the pictures of
+  a message from `GET /sessions/:id/image/:uuid/:n` (from the session file) and the files by name.
+  Tether does not delete old attachments yet.
 - The queue ("Up next", `queue.ts`, 2026-12-02), like the one in the Endless chat: the daemon keeps
   one per session and sends one message after each finished turn; when VS Code holds the session,
   the next message waits until VS Code is idle, then the handoff runs. In the page: Pause and
