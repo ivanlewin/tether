@@ -38,6 +38,16 @@
     },
     "commands": [
       {
+        "command": "tether.openApp",
+        "title": "Open Tether",
+        "category": "Tether",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "tether.openSessionInApp",
+        "title": "Open in Tether tab"
+      },
+      {
         "command": "tether.search",
         "title": "Search sessions",
         "category": "Tether"
@@ -128,6 +138,11 @@
     "menus": {
       "view/title": [
         {
+          "command": "tether.openApp",
+          "when": "view == tether.sessions",
+          "group": "navigation@-2"
+        },
+        {
           "command": "tether.voice",
           "when": "view == tether.sessions",
           "group": "navigation@-1"
@@ -165,8 +180,13 @@
           "when": "webviewId == 'tether.sessions' && webviewSection == 'session'"
         },
         {
-          "command": "tether.voiceSession",
+          "command": "tether.openSessionInApp",
           "group": "1_open@3",
+          "when": "webviewId == 'tether.sessions' && webviewSection == 'session'"
+        },
+        {
+          "command": "tether.voiceSession",
+          "group": "1_open@4",
           "when": "webviewId == 'tether.sessions' && webviewSection == 'session'"
         },
         {
@@ -271,6 +291,10 @@
         },
         {
           "command": "tether.voiceSession",
+          "when": "false"
+        },
+        {
+          "command": "tether.openSessionInApp",
           "when": "false"
         }
       ]

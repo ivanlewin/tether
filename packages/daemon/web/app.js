@@ -3,6 +3,9 @@ import { markdown } from "/web/md.js";
 import { startVoice, stopVoice, voiceOn, voiceSession, toggleMute, chosenVoice, chooseVoice } from "/web/voice.js";
 
 const $ = (id) => document.getElementById(id);
+// Inside the VS Code tab (packages/vscode/src/app.ts). The page does not reload when it moves
+// between sessions, so the value from the first URL holds.
+const EMBED = new URLSearchParams(location.search).get("embed");
 function el(tag, cls, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -424,7 +427,7 @@ function compose() {
   const talk = $("talk");
   talk.setAttribute("aria-pressed", String(voiceOn()));
   talk.disabled = !voiceOn() && (!!held || !(newCwd || sess?.cwd || startedIn));
-  talk.title = voiceOn() ? "End the voice" : "Talk (voice mode)";
+  talk.title = voiceOn() ? "End the voice" : EMBED === "vscode" ? "Talk (opens in your browser)" : "Talk (voice mode)";
   if (!held && !$("status").classList.contains("error")) setStatus(run?.asks?.length ? "Claude Code waits for your answer." : busy ? "Claude Code is working. A new message waits for its turn." : "");
   if (run?.error) setStatus(run.error, true);
   renderAsks(run?.asks || []);
@@ -463,6 +466,11 @@ function talk() {
   if (voiceOn()) return stopVoice();
   const cwd = newCwd || sess?.cwd || startedIn;
   if (!cwd || $("talk").disabled) return;
+  // VS Code tabs cannot use the microphone: the extension opens the voice in the browser.
+  if (EMBED === "vscode") {
+    parent.postMessage({ type: "voice", session: newCwd ? undefined : current, cwd }, "*");
+    return setStatus("The voice opens in your browser. VS Code tabs cannot use the microphone.");
+  }
   setStatus("");
   startVoice(
     { cwd, session_id: newCwd ? undefined : current, title: sess?.title },
@@ -508,6 +516,16 @@ async function loadVoices() {
   } catch {
     pick.closest(".vpick").hidden = true;
   }
+}
+if (EMBED === "vscode") {
+  $("vpick").closest(".vpick").hidden = true;
+  // Links leave the tab: the extension opens them in the browser.
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest?.("a[href]");
+    if (!a || a.origin === location.origin || !/^https?:$/.test(a.protocol)) return;
+    e.preventDefault();
+    parent.postMessage({ type: "open", url: a.href }, "*");
+  });
 }
 $("vpick").onchange = () => {
   chooseVoice($("vpick").value);
@@ -741,7 +759,7 @@ function fromUrl() {
   if (id && id !== current) open(id, false);
   else if (!id && cwd && cwd !== newCwd) newSession(cwd, false);
   // ?voice=1 (the VS Code command "Talk"): start the voice once the page knows the folder.
-  if (p.get("voice") === "1") {
+  if (p.get("voice") === "1" && EMBED !== "vscode") {
     p.delete("voice");
     history.replaceState(null, "", `/?${p}`);
     const t0 = Date.now();

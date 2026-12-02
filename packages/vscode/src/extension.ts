@@ -3,12 +3,14 @@
 import * as vscode from "vscode";
 import { SidebarProvider, type SortMode } from "./sidebar";
 import { UsageProvider } from "./usage";
+import { openApp, initApp } from "./app";
 import { consumePending, daemonUrl, openSession, newSession, moveSessionTo, renameSession, trashSession, setArchived, tilde, DaemonError, type Session, type Result } from "./sessions";
 
 // What VS Code passes to a webview/context menu command: the element's data-vscode-context.
 type MenuContext = { sessionId?: string; groupKey?: string; subKey?: string; path?: string };
 
 export function activate(context: vscode.ExtensionContext) {
+  initApp(context);
   const sidebar = new SidebarProvider(context, (s) => void openSession(context, s));
   const usage = new UsageProvider(context);
   const sessionOf = (arg: MenuContext | undefined): Session | undefined =>
@@ -44,6 +46,12 @@ export function activate(context: vscode.ExtensionContext) {
       if (s?.cwd) return openVoice(s.cwd, s.id);
     }),
     cmd("tether.newSessionHere", (arg) => newSession(context, arg.path)),
+    // The web app in an editor tab (text, questions, the handoff; the voice opens in the browser).
+    cmd("tether.openApp", () => openApp()),
+    cmd("tether.openSessionInApp", (arg) => {
+      const s = sessionOf(arg);
+      if (s) openApp({ session: s.id });
+    }),
 
     cmd("tether.openSession", (arg) => {
       const s = sessionOf(arg);

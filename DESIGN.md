@@ -267,6 +267,13 @@ the first client of phase 2.
   session_id?, text}` (send a message; without `session_id` it starts a new session and returns its
   id), `POST /sessions/:id/interrupt`, `POST /sessions/:id/answer {ask_id, allow, text?, answers?}`.
   POSTs need `x-tether: 1`, as all writes.
+- In VS Code (2026-12-02): "Open Tether" (sidebar title, command palette) and "Open in Tether tab"
+  (session menu) show the web app in an editor tab: a webview with an iframe of the daemon's page
+  and `?embed=vscode`. Everything works there except the microphone: VS Code webviews cannot use it
+  (the Claude Code extension also records audio natively in the extension host, not in its
+  webview). So in the tab the voice button asks the extension to open the voice in the browser,
+  and links open in the browser. Voice inside VS Code needs native audio capture and playback with
+  echo cancellation, outside the webview (not built).
 - Runs (`runner.ts`): one `ClaudeRun` per session that the daemon runs, with the person's own
   settings and login. A run with nothing to do for 15 minutes ends; the next message resumes the
   session. A session that another process holds (VS Code, a terminal) is read only in the page, and
