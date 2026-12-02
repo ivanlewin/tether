@@ -240,6 +240,8 @@ function open(id, push, replace) {
   // The voice talks to one session; it ends when another one opens.
   if (voiceOn() && voiceSession() !== id) stopVoice();
   current = id;
+  closeFind();
+  $("findBtn").hidden = false;
   newCwd = null;
   startedIn = null;
   sess = null; act = null; run = null; pending = [];
@@ -296,6 +298,7 @@ function reset(d) {
   for (const it of d.items) place(conv, render(it));
   settle(d.items);
   scroller.scrollTop = scroller.scrollHeight;
+  findSoon();
 }
 
 function olderButton() {
@@ -316,6 +319,7 @@ function olderButton() {
 }
 
 function upsert(items) {
+  findSoon();
   const stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
   for (const it of items) {
     const old = nodes.get(it.id);
@@ -513,6 +517,115 @@ function diff(file, edits) {
   }
   return box;
 }
+
+// --- find ----------------------------------------------------------------------------------------
+// Find in conversation, as in the Endless chat: Cmd F, "3 of 12", Enter and Shift Enter, Esc. It
+// searches what the page shows, folded steps too (it opens the fold of the current match), and
+// can load the earlier messages to search them as well.
+
+const findBox = $("find"), findText = $("findText");
+let hits = [], hit = -1, findTimer = null;
+const canHighlight = typeof Highlight === "function" && !!CSS.highlights;
+
+function openFind() {
+  if (!current) return;
+  findBox.hidden = false;
+  findText.focus();
+  findText.select();
+  runFind(false);
+}
+
+function closeFind() {
+  if (findBox.hidden) return;
+  findBox.hidden = true;
+  hits = [];
+  hit = -1;
+  if (canHighlight) { CSS.highlights.delete("find"); CSS.highlights.delete("find-current"); }
+}
+
+function findSoon() {
+  if (findBox.hidden) return;
+  clearTimeout(findTimer);
+  findTimer = setTimeout(() => runFind(true), 250);
+}
+
+// keep: the conversation changed; stay at the same match if it is still there.
+function runFind(keep) {
+  const q = findText.value.trim().toLowerCase();
+  const was = keep ? hits[hit] : null;
+  hits = [];
+  if (q) {
+    const walk = document.createTreeWalker(conv, NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => (n.parentElement.closest(".older, .more, button.x, svg") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    });
+    for (let n; (n = walk.nextNode()); ) {
+      const t = n.data.toLowerCase();
+      for (let i = t.indexOf(q); i >= 0; i = t.indexOf(q, i + q.length)) {
+        const r = new Range();
+        r.setStart(n, i);
+        r.setEnd(n, i + q.length);
+        hits.push(r);
+      }
+    }
+  }
+  if (was) hit = hits.findIndex((r) => r.startContainer === was.startContainer && r.startOffset === was.startOffset);
+  // A new search starts at the newest match (the conversation reads from the bottom).
+  if (!was || hit < 0) hit = hits.length - 1;
+  showFind(!keep);
+}
+
+function showFind(scroll) {
+  $("findCount").textContent = !findText.value.trim() ? "" : hits.length ? `${hit + 1} of ${hits.length}` : "No matches";
+  $("findPrev").disabled = $("findNext").disabled = hits.length < 2;
+  $("findOlder").hidden = !more || !findText.value.trim();
+  if (canHighlight) {
+    CSS.highlights.set("find", new Highlight(...hits.filter((_, i) => i !== hit)));
+    if (hits[hit]) CSS.highlights.set("find-current", new Highlight(hits[hit]));
+    else CSS.highlights.delete("find-current");
+  }
+  if (scroll && hits[hit]) reveal(hits[hit]);
+}
+
+function reveal(r) {
+  // Open the folds that hide it: a steps block, a step, a long message.
+  for (let e = r.startContainer.parentElement; e && e !== conv; e = e.parentElement) {
+    if (e.tagName === "DETAILS" && !e.open && !e.querySelector(":scope > summary")?.contains(r.startContainer)) e.open = true;
+    if (e.classList.contains("folded")) e.querySelector(":scope > .more")?.click();
+  }
+  const box = r.getBoundingClientRect(), view = scroller.getBoundingClientRect();
+  if (box.top < view.top + 40 || box.bottom > view.bottom - 40) scroller.scrollTop += box.top - view.top - scroller.clientHeight / 3;
+}
+
+function stepFind(d) {
+  if (!hits.length) return;
+  hit = (hit + d + hits.length) % hits.length;
+  showFind(true);
+}
+
+findText.addEventListener("input", () => runFind(false));
+findText.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); stepFind(e.shiftKey ? -1 : 1); }
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeFind(); text.focus(); }
+});
+$("findNext").onclick = () => stepFind(1);
+$("findPrev").onclick = () => stepFind(-1);
+$("findClose").onclick = () => { closeFind(); text.focus(); };
+$("findBtn").onclick = () => (findBox.hidden ? openFind() : closeFind());
+$("findOlder").onclick = async () => {
+  const b = $("findOlder");
+  b.disabled = true;
+  b.textContent = "Loading earlier messages…";
+  for (let o; (o = conv.querySelector(".older")) && o.onclick; ) await o.onclick();
+  b.disabled = false;
+  b.textContent = "Search earlier messages too";
+  runFind(false);
+};
+document.addEventListener("keydown", (e) => {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || !current) return;
+  const k = e.key.toLowerCase();
+  if (k === "f" && !e.shiftKey) { e.preventDefault(); openFind(); }
+  else if (k === "g" && !findBox.hidden) { e.preventDefault(); stepFind(e.shiftKey ? -1 : 1); }
+});
 
 // --- composer ------------------------------------------------------------------------------------
 
@@ -847,7 +960,7 @@ if (EMBED === "vscode") {
   // VS Code's shortcuts (Cmd B, Cmd P, Cmd Shift P, Ctrl Tab, F1…): the keys stop in this frame, so
   // the page gives them to the tab (vscode/src/app.ts), which presses them again where VS Code
   // listens. Keys that edit text or move in it stay here.
-  const KEEP = new Set(["c", "v", "x", "a", "z", "y", "arrowleft", "arrowright", "arrowup", "arrowdown", "backspace", "delete", "home", "end", "pageup", "pagedown", "enter", "escape", "meta", "control", "shift", "alt"]);
+  const KEEP = new Set(["c", "v", "x", "a", "z", "y", "f", "g", "arrowleft", "arrowright", "arrowup", "arrowdown", "backspace", "delete", "home", "end", "pageup", "pagedown", "enter", "escape", "meta", "control", "shift", "alt"]);
   document.addEventListener("keydown", (e) => {
     if (e.defaultPrevented || e.isComposing) return;
     const fkey = /^F\d{1,2}$/.test(e.key);
@@ -966,6 +1079,8 @@ function newSession(cwd, push) {
   es?.close(); es = null;
   current = null; sess = null; act = null; run = null; pending = [];
   resetQueue();
+  closeFind();
+  $("findBtn").hidden = true;
   newCwd = cwd;
   renderGroups();
   nodes.clear();
