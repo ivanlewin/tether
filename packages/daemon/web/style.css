@@ -67,7 +67,20 @@ button { font: inherit; color: inherit; }
 .dot.idle { background: var(--ok); }
 .more { border: 0; background: transparent; color: var(--accent); font-size: 12.5px; padding: 4px 10px; cursor: pointer; }
 .side-note { color: var(--muted); font-size: 13px; padding: 12px 10px; }
-.deleted-toggle { margin: 10px 0 0 10px; color: var(--faint); }
+/* Sort and filter: a small menu under its button. */
+.side-top { position: relative; }
+.side-acts { display: flex; align-items: center; gap: 2px; }
+.icon[aria-expanded=true] { background: var(--hover); color: var(--fg); }
+/* Under the sidebar's header, as wide as the sidebar allows. */
+.menu { position: absolute; top: 46px; right: 12px; z-index: 20; min-width: 200px; max-width: calc(100% - 24px); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 5px; box-shadow: 0 8px 24px rgba(0,0,0,0.12); display: grid; }
+.menu.wide { left: 12px; }
+.menu.wide button > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu button .p { display: block; font-size: 11.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu.wide button { padding-left: 10px; }
+.menu .mh { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--faint); padding: 7px 9px 3px; }
+.menu button { border: 0; background: none; font: inherit; font-size: 13px; color: var(--fg); text-align: left; padding: 6px 9px 6px 28px; border-radius: 6px; cursor: pointer; position: relative; }
+.menu button:hover, .menu button:focus-visible { background: var(--hover); outline: none; }
+.menu button[aria-checked=true]::before { content: ""; position: absolute; left: 10px; top: 50%; width: 9px; height: 5px; border-left: 2px solid var(--accent); border-bottom: 2px solid var(--accent); transform: translateY(-70%) rotate(-45deg); }
 @keyframes pulse { 50% { opacity: 0.45; } }
 
 /* --- main --------------------------------------------------------------------------------------- */

@@ -6,6 +6,8 @@ const $ = (id) => document.getElementById(id);
 // Inside the VS Code tab (packages/vscode/src/app.ts). The page does not reload when it moves
 // between sessions, so the value from the first URL holds.
 const EMBED = new URLSearchParams(location.search).get("embed");
+// The folder of the VS Code window that shows the tab (for "New session").
+const WORKSPACE = new URLSearchParams(location.search).get("workspace");
 function el(tag, cls, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -56,9 +58,75 @@ async function loadLive() {
   } catch {}
 }
 
-// Folders that no longer exist (merged worktrees): hidden unless the person shows them, or searches.
-let showDeleted = false;
-try { showDeleted = localStorage.getItem("tether.showDeleted") === "1"; } catch {}
+// Sort and filter (the button at the top of the list), kept in this browser. Folders that no
+// longer exist (merged worktrees) are hidden unless the person shows them, or searches.
+let showDeleted = false, sortBy = "recent";
+try {
+  showDeleted = localStorage.getItem("tether.showDeleted") === "1";
+  sortBy = localStorage.getItem("tether.sort") === "name" ? "name" : "recent";
+} catch {}
+function keep(k, v) { try { localStorage.setItem(k, v); } catch {} }
+
+const filterBtn = $("filter"), filterMenu = $("filterMenu");
+function menu(open) {
+  filterMenu.hidden = !open;
+  filterBtn.setAttribute("aria-expanded", String(open));
+  for (const b of filterMenu.querySelectorAll("[data-sort]")) b.setAttribute("aria-checked", String(b.dataset.sort === sortBy));
+  filterMenu.querySelector("[data-filter=deleted]").setAttribute("aria-checked", String(showDeleted));
+  if (open) filterMenu.querySelector("button").focus();
+}
+filterBtn.onclick = (e) => { e.stopPropagation(); menu(filterMenu.hidden); };
+filterMenu.onclick = (e) => {
+  e.stopPropagation();
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.sort) keep("tether.sort", (sortBy = b.dataset.sort));
+  else keep("tether.showDeleted", (showDeleted = !showDeleted) ? "1" : "0");
+  menu(true);
+  renderGroups();
+};
+// New session: a menu of folders. The open session's folder first, then the VS Code window's,
+// then the folders with the newest sessions.
+const newBtn = $("newBtn"), newMenu = $("newMenu");
+function newFolders() {
+  const out = [];
+  const add = (path, name) => { if (path && !out.some((x) => x.path === path)) out.push({ path, name: name || path.split("/").pop() }); };
+  const all = data.groups.flatMap((g) => g.subgroups.filter((s) => s.exists).map((s) => ({ ...s, group: g.name })));
+  const named = (path) => all.find((s) => s.path === path);
+  const here = sess?.cwd || startedIn || newCwd;
+  const hereSub = here && all.find((s) => here === s.path || here.startsWith(s.path + "/"));
+  if (hereSub) add(hereSub.path, `${hereSub.group} · ${hereSub.name}`);
+  if (WORKSPACE) add(WORKSPACE, named(WORKSPACE) ? `${named(WORKSPACE).group} · ${named(WORKSPACE).name}` : null);
+  for (const s of all.sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""))) {
+    if (out.length >= 8) break;
+    add(s.path, `${s.group} · ${s.name}`);
+  }
+  return out;
+}
+function newMenuOpen(open) {
+  newMenu.hidden = !open;
+  newBtn.setAttribute("aria-expanded", String(open));
+  if (!open) return;
+  const items = newFolders().map((f) => {
+    const b = el("button");
+    b.setAttribute("role", "menuitem");
+    b.append(el("span", null, f.name), el("span", "p", home(f.path)));
+    b.onclick = () => { newMenuOpen(false); newSession(f.path, true); document.body.classList.remove("side-open"); };
+    return b;
+  });
+  newMenu.replaceChildren(el("div", "mh", "New session in"), ...(items.length ? items : [el("div", "side-note", "No folders yet.")]));
+  newMenu.querySelector("button")?.focus();
+}
+newBtn.onclick = (e) => { e.stopPropagation(); menu(false); newMenuOpen(newMenu.hidden); };
+newMenu.onclick = (e) => e.stopPropagation();
+filterBtn.addEventListener("click", () => newMenuOpen(false));
+
+document.addEventListener("click", () => { if (!filterMenu.hidden) menu(false); if (!newMenu.hidden) newMenuOpen(false); });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (!filterMenu.hidden) { menu(false); filterBtn.focus(); }
+  if (!newMenu.hidden) { newMenuOpen(false); newBtn.focus(); }
+});
 
 function renderGroups() {
   const nav = $("groups");
@@ -73,6 +141,7 @@ function renderGroups() {
     hidden += g0.subgroups.length - subgroups.length;
     if (subgroups.length) groups.push({ ...g0, subgroups, count: subgroups.reduce((n, s) => n + s.sessions.length, 0) });
   }
+  if (sortBy === "name" && !searching) groups.sort((a, b) => a.name.localeCompare(b.name));
   for (const g of groups) {
     const gkey = "g:" + g.repo_root;
     const box = el("div", "group" + (closed.has(gkey) && !searching ? " closed" : ""));
@@ -118,15 +187,7 @@ function renderGroups() {
     out.push(box);
   }
   if (!out.length) out.push(el("div", "side-note", query ? "No session matches." : "No sessions."));
-  if (!searching && (hidden || showDeleted)) {
-    const t = el("button", "more deleted-toggle", showDeleted ? "Hide deleted folders" : `Show ${hidden} deleted folder${hidden === 1 ? "" : "s"}`);
-    t.onclick = () => {
-      showDeleted = !showDeleted;
-      try { localStorage.setItem("tether.showDeleted", showDeleted ? "1" : "0"); } catch {}
-      renderGroups();
-    };
-    out.push(t);
-  }
+  if (hide && hidden && !out.some((x) => x.classList.contains("group"))) out.push(el("div", "side-note", `${hidden} deleted folder${hidden === 1 ? "" : "s"} hidden.`));
   nav.replaceChildren(...out);
 }
 

@@ -11,9 +11,25 @@
 <aside id="side">
   <div class="side-top">
     <span class="brand">Tether</span>
+    <div class="side-acts">
+      <button class="icon" id="newBtn" title="New session" aria-label="New session" aria-haspopup="menu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <div id="newMenu" class="menu wide" role="menu" hidden></div>
+      <button class="icon" id="filter" title="Sort and filter" aria-label="Sort and filter" aria-haspopup="menu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M7 12h10M10 17h4"/></svg>
+      </button>
+      <div id="filterMenu" class="menu" role="menu" hidden>
+        <div class="mh">Sort groups</div>
+        <button role="menuitemradio" data-sort="recent">Recent activity</button>
+        <button role="menuitemradio" data-sort="name">Name</button>
+        <div class="mh">Filter</div>
+        <button role="menuitemcheckbox" data-filter="deleted">Show deleted folders</button>
+      </div>
     <button class="icon only-narrow" id="closeSide" title="Close" aria-label="Close the session list">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
     </button>
+    </div>
   </div>
   <label class="search">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>

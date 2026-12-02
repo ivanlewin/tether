@@ -14,6 +14,9 @@ export function initApp(context: vscode.ExtensionContext) {
 // Opens the tab (or shows it), at a session or a new session in a folder.
 export function openApp(target: { session?: string; cwd?: string } = {}) {
   const q = new URLSearchParams({ embed: "vscode" });
+  // The page offers this window's folder first for a new session.
+  const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  if (folder) q.set("workspace", folder);
   if (target.session) q.set("session", target.session);
   else if (target.cwd) q.set("cwd", target.cwd);
   const src = `${daemonUrl()}/?${q}`;
