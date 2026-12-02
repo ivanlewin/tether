@@ -9,6 +9,20 @@ let v = null; // the conversation that is on
 let hooks = {};
 
 export const voiceOn = () => !!v;
+
+// The chosen voice, kept in this browser (a convenience: the daemon has its own default).
+export function chosenVoice() {
+  try {
+    return localStorage.getItem("tether.voice");
+  } catch {
+    return null;
+  }
+}
+export function chooseVoice(name) {
+  try {
+    localStorage.setItem("tether.voice", name);
+  } catch {}
+}
 export const voiceSession = () => v?.session_id ?? null;
 
 function post(path, body) {
@@ -45,7 +59,7 @@ export async function startVoice({ cwd, session_id, title }, h) {
     me.dc.onmessage = (m) => onLive(me, JSON.parse(m.data));
     await pc.setLocalDescription(await pc.createOffer());
     await iceDone(pc);
-    const r = await post("/talk", { sdp: pc.localDescription.sdp, cwd, session_id: session_id ?? undefined, title });
+    const r = await post("/talk", { sdp: pc.localDescription.sdp, cwd, session_id: session_id ?? undefined, title, voice: chosenVoice() ?? undefined });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.message || `The daemon returned ${r.status}.`);
     if (v !== me) return post(`/talk/${j.talk_id}/close`);

@@ -240,7 +240,12 @@ every real request to Tether, and Tether gives it to Claude Code.
   because `security`'s own prompt cuts input at 128 characters). It needs **Realtime** and **Live**
   = Request. Without **Responses: Write**, GPT-Live cannot compact a long conversation and keeps
   only the recent part (the page shows a notice).
-- Settings: `TETHER_LIVE_MODEL` (`gpt-live-1.1`), `TETHER_VOICE` (`marin`), `TETHER_CLAUDE_BIN`.
+- Settings: `TETHER_LIVE_MODEL` (`gpt-live-1.1`), `TETHER_VOICE` (the default voice, `marin`),
+  `TETHER_CLAUDE_BIN`.
+- Voices: GPT-Live accepts marin, cedar, alloy, ash, ballad, coral, echo, sage, shimmer, verse
+  (tested 2026-12-02; fable, onyx and nova answer "Voice session access denied"). The composer has
+  a picker (`GET /talk/voices`); the browser keeps the choice, and a change during a conversation
+  restarts the voice with the new one.
 
 ## Web app (2026-12-01)
 

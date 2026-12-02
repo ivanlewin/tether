@@ -1,6 +1,6 @@
 // Tether web app: Claude Code sessions in the browser. See DESIGN.md, "Web app".
 import { markdown } from "/web/md.js";
-import { startVoice, stopVoice, voiceOn, voiceSession, toggleMute } from "/web/voice.js";
+import { startVoice, stopVoice, voiceOn, voiceSession, toggleMute, chosenVoice, chooseVoice } from "/web/voice.js";
 
 const $ = (id) => document.getElementById(id);
 function el(tag, cls, text) {
@@ -491,6 +491,31 @@ function talk() {
   );
 }
 $("talk").onclick = talk;
+
+// The voice picker. A change during a conversation restarts the voice with the new one; the
+// session with Claude Code goes on as it is.
+async function loadVoices() {
+  const pick = $("vpick");
+  try {
+    const j = await (await fetch("/talk/voices")).json();
+    const mine = j.voices.includes(chosenVoice()) ? chosenVoice() : j.default;
+    pick.replaceChildren(...j.voices.map((name) => {
+      const o = el("option", null, name);
+      o.value = name;
+      o.selected = name === mine;
+      return o;
+    }));
+  } catch {
+    pick.closest(".vpick").hidden = true;
+  }
+}
+$("vpick").onchange = () => {
+  chooseVoice($("vpick").value);
+  if (!voiceOn()) return;
+  stopVoice();
+  setTimeout(talk, 300);
+};
+loadVoices();
 $("hang").onclick = () => stopVoice();
 $("mute").onclick = () => toggleMute();
 document.addEventListener("keydown", (e) => {

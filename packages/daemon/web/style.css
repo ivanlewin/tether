@@ -136,6 +136,13 @@ button { font: inherit; color: inherit; }
 .round.go { background: var(--fg); color: var(--bg); }
 .round.go:disabled { background: var(--sunk); color: var(--faint); cursor: default; }
 .round.stop { background: var(--accent-soft); color: var(--accent); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* The voice picker: a quiet text menu next to the voice button. */
+.vpick { position: relative; display: inline-flex; align-items: center; color: var(--muted); flex: none; }
+.vpick select { appearance: none; -webkit-appearance: none; background: none; border: 0; border-radius: 8px; font: inherit; font-size: 12.5px; color: inherit; padding: 5px 20px 5px 8px; cursor: pointer; text-transform: capitalize; }
+.vpick select:hover, .vpick select:focus-visible { background: var(--sunk); color: var(--fg); outline: none; }
+.vpick svg { position: absolute; right: 4px; width: 12px; height: 12px; pointer-events: none; }
+.vpick[hidden] { display: none; }
 .round.talk { background: none; color: var(--muted); }
 .round.talk:hover { background: var(--sunk); color: var(--fg); }
 .round.talk[aria-pressed=true] { background: var(--accent); color: #fff; }

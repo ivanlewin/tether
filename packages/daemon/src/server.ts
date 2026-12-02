@@ -10,7 +10,7 @@ import { resolveRepos, resolvePath } from "./repo.ts";
 import { moveSession, renameSession, trashSession, MoveError } from "./move.ts";
 import { setArchived } from "./archive.ts";
 import { getUsage } from "./usage.ts";
-import { Talk, getTalk } from "./talk.ts";
+import { Talk, getTalk, VOICES, DEFAULT_VOICE } from "./talk.ts";
 import { LiveError } from "./gptlive.ts";
 import { handleWeb } from "./web.ts";
 
@@ -92,7 +92,7 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
         if (url.pathname === "/talk") {
           if (typeof body.sdp !== "string" || typeof body.cwd !== "string") return send(400, { error: "bad_request", message: "sdp and cwd are required." });
           try {
-            const talk = new Talk({ cwd: body.cwd, session_id: typeof body.session_id === "string" ? body.session_id : undefined, title: typeof body.title === "string" ? body.title : undefined });
+            const talk = new Talk({ cwd: body.cwd, session_id: typeof body.session_id === "string" ? body.session_id : undefined, title: typeof body.title === "string" ? body.title : undefined, voice: typeof body.voice === "string" ? body.voice : undefined });
             return send(200, await talk.start(body.sdp));
           } catch (e) {
             const code = e instanceof LiveError ? e.code : "talk_failed";
@@ -117,6 +117,7 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
       }
       if (req.method !== "GET") return send(405, { error: "method_not_allowed" });
       // The voice is in the web app now.
+      if (url.pathname === "/talk/voices") return send(200, { voices: VOICES, default: DEFAULT_VOICE });
       if (url.pathname === "/voice") {
         const q = new URLSearchParams(url.search);
         q.set("voice", "1");

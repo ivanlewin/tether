@@ -18,7 +18,9 @@ import { send, subscribe, stateOf, interrupt, answer, heldBy } from "./runner.ts
 import { VOICE_MARK } from "./transcript.ts";
 
 const LIVE_MODEL = process.env.TETHER_LIVE_MODEL ?? "gpt-live-1.1";
-const VOICE = process.env.TETHER_VOICE ?? "marin";
+// The voices that GPT-Live accepts (tested 2026-12-02; others answer "Voice session access denied").
+export const VOICES = ["marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"];
+export const DEFAULT_VOICE = VOICES.includes(process.env.TETHER_VOICE ?? "") ? process.env.TETHER_VOICE! : "marin";
 // Transcript fragments can arrive just after the delegation event.
 const SETTLE_MS = 500;
 // A fragment that starts this long after the delegation mark belongs to the next request.
@@ -31,7 +33,7 @@ const YES = /^\W*(yes|yeah|yep|sure|ok(ay)?|go( ahead)?|do it|allow( it)?|approv
 const NO = /^\W*(no|nope|don'?t|do not|deny|stop|cancel|wait|nah|negativo|para|par[aá]|detente|cancela|no lo hagas|esper[aá])\b/i;
 const STOP = /^\W*(stop|cancel|abort|wait|hold on|para|par[aá]|detente|cancel[aá]|esper[aá]|basta|frena)\b/i;
 
-export type TalkTarget = { cwd: string; session_id?: string; title?: string };
+export type TalkTarget = { cwd: string; session_id?: string; title?: string; voice?: string };
 
 type Delta = { text: string; start_ms: number; end_ms: number };
 type Wire = { seq: number; type: string; [k: string]: unknown };
@@ -116,7 +118,7 @@ You may answer small talk and questions about this conversation directly. Keep e
       {
         model: LIVE_MODEL,
         instructions,
-        audio: { output: { voice: VOICE } },
+        audio: { output: { voice: VOICES.includes(this.target.voice ?? "") ? this.target.voice : DEFAULT_VOICE } },
         delegation: { type: "client" },
       },
       sdp,
@@ -125,7 +127,7 @@ You may answer small talk and questions about this conversation directly. Keep e
     talks.set(this.id, this);
     await this.sideband.attach(created.id);
     if (resume) this.watch(resume);
-    this.log(`started in ${cwd}`);
+    this.log(`started in ${cwd} (voice ${VOICES.includes(this.target.voice ?? "") ? this.target.voice : DEFAULT_VOICE})`);
     this.emit({ type: "started", cwd, project, session_id: resume, live_model: LIVE_MODEL });
     return { talk_id: this.id, live_id: created.id, sdp: created.sdp };
   }
