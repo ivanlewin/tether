@@ -53,8 +53,15 @@ function html(webview: vscode.Webview, src: string): string {
   const app = document.getElementById("app");
   // From the page (in the frame) to the extension, and back.
   window.addEventListener("message", (e) => {
-    if (e.source === app.contentWindow && e.origin === ${JSON.stringify(origin)}) vscode.postMessage(e.data);
-    else if (e.data?.type === "navigate") app.src = e.data.src;
+    if (e.source === app.contentWindow && e.origin === ${JSON.stringify(origin)}) {
+      // A VS Code shortcut pressed in the page: VS Code listens to keys on this document (it takes
+      // them from extension webviews even when a script makes them), so press it again here.
+      if (e.data?.type === "key") {
+        const k = e.data;
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: k.key, code: k.code, keyCode: k.keyCode, shiftKey: k.shiftKey, altKey: k.altKey, ctrlKey: k.ctrlKey, metaKey: k.metaKey, repeat: k.repeat, bubbles: true, cancelable: true }));
+        window.dispatchEvent(new KeyboardEvent("keyup", { key: k.key, code: k.code, keyCode: k.keyCode, shiftKey: k.shiftKey, altKey: k.altKey, ctrlKey: k.ctrlKey, metaKey: k.metaKey, bubbles: true, cancelable: true }));
+      } else vscode.postMessage(e.data);
+    } else if (e.data?.type === "navigate") app.src = e.data.src;
   });
 </script>
 </body></html>`;

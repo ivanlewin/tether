@@ -844,6 +844,18 @@ if (EMBED === "vscode") {
     e.preventDefault();
     setZoom(zoom * Math.exp(-e.deltaY * 0.01));
   }, { passive: false });
+  // VS Code's shortcuts (Cmd B, Cmd P, Cmd Shift P, Ctrl Tab, F1…): the keys stop in this frame, so
+  // the page gives them to the tab (vscode/src/app.ts), which presses them again where VS Code
+  // listens. Keys that edit text or move in it stay here.
+  const KEEP = new Set(["c", "v", "x", "a", "z", "y", "arrowleft", "arrowright", "arrowup", "arrowdown", "backspace", "delete", "home", "end", "pageup", "pagedown", "enter", "escape", "meta", "control", "shift", "alt"]);
+  document.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || e.isComposing) return;
+    const fkey = /^F\d{1,2}$/.test(e.key);
+    if (!fkey && !(e.metaKey || e.ctrlKey)) return;
+    if (!fkey && KEEP.has(e.key.toLowerCase())) return;
+    e.preventDefault();
+    parent.postMessage({ type: "key", key: e.key, code: e.code, keyCode: e.keyCode, shiftKey: e.shiftKey, altKey: e.altKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, repeat: e.repeat }, "*");
+  });
   // Links leave the tab: the extension opens them in the browser.
   document.addEventListener("click", (e) => {
     const a = e.target.closest?.("a[href]");
