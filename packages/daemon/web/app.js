@@ -338,12 +338,9 @@ function render(it) {
 function build(it) {
   switch (it.kind) {
     case "user": {
-      const d = el("div", "msg-user", it.text);
-      if (it.voice) voiceMark(d);
       const uuid = it.id.split(":")[0];
       const pics = Array.from({ length: it.images || 0 }, (_, n) => `/sessions/${current}/image/${uuid}/${n}`);
-      if (pics.length || it.files?.length) d.appendChild(attachView(pics, (it.files || []).map((p) => ({ name: p.split("/").pop(), title: p }))));
-      return d;
+      return userMessage(it.text, pics, (it.files || []).map((p) => ({ name: p.split("/").pop(), title: p })), it.voice);
     }
     case "command":
       return el("div", "cmd", `${it.name}${it.args ? " " + it.args : ""}`);
@@ -632,6 +629,34 @@ function fileIcon() {
   return s;
 }
 
+// A message from the person, as in the Endless chat: a bubble on the right, its pictures and files
+// above it, and a long text folded at seven lines.
+function userMessage(text, pics, files, voice) {
+  const d = el("div", "msg-user");
+  if (pics.length || files.length) d.appendChild(attachView(pics, files));
+  if (text) {
+    const b = el("div", "bubble");
+    const t = el("div", "btext", text);
+    b.appendChild(t);
+    if (voice) voiceMark(t);
+    d.appendChild(b);
+    requestAnimationFrame(() => {
+      b.classList.add("folded");
+      if (t.scrollHeight <= t.clientHeight + 2) return b.classList.remove("folded");
+      const more = el("button", "more", "Show more");
+      more.type = "button";
+      more.setAttribute("aria-expanded", "false");
+      more.onclick = () => {
+        const open = b.classList.toggle("folded");
+        more.textContent = open ? "Show more" : "Show less";
+        more.setAttribute("aria-expanded", String(!open));
+      };
+      b.appendChild(more);
+    });
+  }
+  return d;
+}
+
 // The pictures and files of a message: thumbnails (a click shows the picture large) and file names.
 function attachView(pics, files) {
   const box = el("div", "atts");
@@ -725,8 +750,8 @@ function talk() {
       onNotice: (msg, isError) => setStatus(msg, isError),
       // The words that went to Claude Code show at once, as a typed message does.
       onHeard: (said) => {
-        const bubble = el("div", "msg-user pending", said);
-        voiceMark(bubble);
+        const bubble = userMessage(said, [], [], true);
+        bubble.classList.add("pending");
         pending.push({ text: said.trim(), node: bubble });
         conv.appendChild(bubble);
         $("empty")?.remove();
@@ -764,6 +789,29 @@ async function loadVoices() {
   }
 }
 if (EMBED === "vscode") {
+  // Zoom: in the VS Code tab the page is in a frame, so VS Code and Chrome do not get Cmd + and
+  // Cmd − from it. The page zooms itself (Cmd +, Cmd −, Cmd 0, or a pinch), and keeps the level.
+  let zoom = Number(localStorage.getItem("tether.zoom")) || 1;
+  const setZoom = (z) => {
+    zoom = Math.round(Math.min(2, Math.max(0.6, z)) * 100) / 100;
+    document.documentElement.style.zoom = String(zoom);
+    document.documentElement.style.setProperty("--zoom", String(zoom));
+    try { localStorage.setItem("tether.zoom", String(zoom)); } catch {}
+  };
+  setZoom(zoom);
+  document.addEventListener("keydown", (e) => {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+    if (e.key === "=" || e.key === "+") setZoom(zoom + 0.1);
+    else if (e.key === "-" || e.key === "_") setZoom(zoom - 0.1);
+    else if (e.key === "0") setZoom(1);
+    else return;
+    e.preventDefault();
+  });
+  addEventListener("wheel", (e) => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    setZoom(zoom * Math.exp(-e.deltaY * 0.01));
+  }, { passive: false });
   // Links leave the tab: the extension opens them in the browser.
   document.addEventListener("click", (e) => {
     const a = e.target.closest?.("a[href]");
@@ -813,8 +861,8 @@ form.addEventListener("submit", async (e) => {
   // A message that will wait shows in the queue, not in the conversation.
   const waits = !newCwd && queueLikely();
   setStatus(newCwd ? "Starting Claude Code…" : !waits && act && !run ? "Moving the session from VS Code…" : "");
-  const bubble = el("div", "msg-user pending", msg);
-  if (sent.length) bubble.appendChild(attachView(sent.filter((a) => a.url).map((a) => a.url), sent.filter((a) => !a.url).map((a) => ({ name: a.name }))));
+  const bubble = userMessage(msg, sent.filter((a) => a.url).map((a) => a.url), sent.filter((a) => !a.url).map((a) => ({ name: a.name })));
+  bubble.classList.add("pending");
   const show = () => {
     pending.push({ text: msg, node: bubble });
     conv.appendChild(bubble);
