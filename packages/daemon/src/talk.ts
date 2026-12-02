@@ -114,12 +114,6 @@ You may answer small talk and questions about this conversation yourself. Keep e
         instructions,
         audio: { output: { voice: VOICE } },
         delegation: { type: "client" },
-        input: [
-          {
-            role: "developer",
-            content: [{ type: "input_text", text: `Greet the person in one short sentence: Claude Code is ready in ${project}${resume ? ", in the continued session" : ""}.` }],
-          },
-        ],
       },
       sdp,
     );
