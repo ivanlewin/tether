@@ -11,6 +11,7 @@ import { SESSION_COLUMNS, type SessionSummary } from "./search.ts";
 import { indexFile, CLAUDE_PROJECTS } from "./indexer.ts";
 import { resolveRepos } from "./repo.ts";
 import { send as sendMessage, subscribe, stateOf, interrupt, answer, RunError } from "./runner.ts";
+import { queueOf, shouldQueue, enqueue, act as queueAct, stopped, QueueError } from "./queue.ts";
 
 const WEB_DIR = fileURLToPath(new URL("../web/", import.meta.url));
 const TYPES: Record<string, string> = {
@@ -68,7 +69,7 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
     res.end(JSON.stringify(body));
   };
   if (req.method === "POST") {
-    const action = url.pathname.match(/^\/sessions\/([0-9a-f-]{36})\/(interrupt|answer)$/);
+    const action = url.pathname.match(/^\/sessions\/([0-9a-f-]{36})\/(interrupt|answer|queue)$/);
     if (url.pathname !== "/run" && !action) return false;
     // The same rule as every other write: a header that a cross-site page cannot send.
     if (req.headers["x-tether"] !== "1") {
@@ -76,7 +77,8 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
       return true;
     }
     void post(req, action, send).catch((e) => {
-      if (e instanceof RunError) send(e.code === "held" ? 409 : e.code === "bad_request" || e.code === "no_folder" ? 400 : 502, { error: e.code, message: e.message });
+      if (e instanceof QueueError) send(409, { error: "queue", message: e.message });
+      else if (e instanceof RunError) send(e.code === "held" ? 409 : e.code === "bad_request" || e.code === "no_folder" ? 400 : 502, { error: e.code, message: e.message });
       else send(500, { error: "internal", message: e instanceof Error ? e.message : String(e) });
     });
     return true;
@@ -127,24 +129,36 @@ async function post(req: IncomingMessage, action: RegExpMatchArray | null, send:
   }
   if (!action) {
     if (typeof body.cwd !== "string" || typeof body.text !== "string") throw new RunError("bad_request", "cwd and text are required.");
-    const session_id = await sendMessage({ cwd: body.cwd, session_id: typeof body.session_id === "string" ? body.session_id : undefined, text: body.text });
+    const sid = typeof body.session_id === "string" ? body.session_id : undefined;
+    // Claude Code is at work on it (here, in VS Code or in a terminal): the message waits its turn.
+    if (sid && shouldQueue(sid)) return send(200, { session_id: sid, queued: enqueue(sid, body.cwd, body.text) });
+    const session_id = await sendMessage({ cwd: body.cwd, session_id: sid, text: body.text });
     return send(200, { session_id });
   }
   const [, id, what] = action;
-  if (what === "interrupt") return send(200, { ok: await interrupt(id) });
+  if (what === "interrupt") {
+    stopped(id);
+    return send(200, { ok: await interrupt(id) });
+  }
+  if (what === "queue") {
+    await queueAct(id, String(body.op), body);
+    return send(200, queueOf(id));
+  }
   const answers = body.answers && typeof body.answers === "object" ? (body.answers as Record<string, string>) : undefined;
   send(200, { ok: answer(id, String(body.ask_id), body.allow === true, typeof body.text === "string" ? body.text : undefined, answers) });
 }
 
 // Server-sent events for one open session: "reset" (the last page), then "items" (new or changed
 // items, and the ids that left the branch), "activity" (the Claude Code process that holds it),
-// "run" (the daemon's own run of it: busy, open questions; null when it has none), "error".
+// "run" (the daemon's own run of it: busy, open questions; null when it has none), "queue" (the
+// messages that wait, queue.ts), "error".
 function live(db: DatabaseSync, s: Session, req: IncomingMessage, res: ServerResponse) {
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
   const emit = (type: string, data: unknown) => res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
 
   let sent = new Map<string, string>();
   let lastAct = "";
+  let lastQueue = "";
   let lastSize = -1;
   const remember = (items: Item[]) => {
     sent = new Map(items.slice(-WINDOW).map((x) => [x.id, JSON.stringify(x)]));
@@ -160,6 +174,11 @@ function live(db: DatabaseSync, s: Session, req: IncomingMessage, res: ServerRes
 
   const poll = () => {
     try {
+      const q = JSON.stringify(queueOf(s.id));
+      if (q !== lastQueue) {
+        lastQueue = q;
+        emit("queue", JSON.parse(q));
+      }
       const act = JSON.stringify(activity(s.id));
       if (act !== lastAct) {
         lastAct = act;

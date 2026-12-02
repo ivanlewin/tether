@@ -13,6 +13,7 @@ import { getUsage } from "./usage.ts";
 import { Talk, getTalk, VOICES, DEFAULT_VOICE } from "./talk.ts";
 import { LiveError } from "./gptlive.ts";
 import { handleWeb } from "./web.ts";
+import { loadQueues } from "./queue.ts";
 
 
 export const DEFAULT_PORT = 7433;
@@ -58,6 +59,7 @@ async function readJson(req: IncomingMessage): Promise<any> {
 }
 
 export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
+  loadQueues();
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const send = (status: number, body: unknown) => {

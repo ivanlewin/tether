@@ -232,6 +232,7 @@ let act = null; // the Claude Code process that has the session open
 let run = null; // the daemon's own run of it: { busy, asks, error }
 let newCwd = null; // the folder of a new session that has no message yet
 let pending = []; // messages sent and not yet in the transcript
+let queue = null; // the messages that wait their turn (the daemon's queue.ts): { entries, paused, reason, sending, error }
 let startedIn = null; // the folder of a session that this page started (the index may not know it yet)
 
 function open(id, push, replace) {
@@ -242,6 +243,7 @@ function open(id, push, replace) {
   newCwd = null;
   startedIn = null;
   sess = null; act = null; run = null; pending = [];
+  resetQueue();
   renderGroups();
   es?.close();
   nodes.clear();
@@ -259,6 +261,7 @@ function open(id, push, replace) {
   es.addEventListener("activity", (m) => setActivity(JSON.parse(m.data)));
   es.addEventListener("session", (m) => { header(JSON.parse(m.data)); loadGroups(); });
   es.addEventListener("run", (m) => { run = JSON.parse(m.data); compose(); });
+  es.addEventListener("queue", (m) => { queue = JSON.parse(m.data); renderQueue(); compose(); });
   es.addEventListener("error", (m) => { if (m.data) setStatus(JSON.parse(m.data).message, true); });
   es.onerror = () => { if (es.readyState === EventSource.CLOSED) $("where").textContent = "The live connection closed."; };
 }
@@ -492,7 +495,8 @@ function setStatus(msg, error) {
 
 // The composer follows who holds the session: nobody or this daemon → it can send. VS Code, idle →
 // it can send, and the daemon takes the session over (the handoff). VS Code at work, a terminal, or
-// another SDK app → read only, because two writers fork a session.
+// another SDK app → a message waits in the queue until the session is free, because two writers
+// fork a session. While Claude Code works here, a message waits in the queue too.
 function compose() {
   const other = !newCwd && act && !run;
   const handoff = other && act.entrypoint === "claude-vscode" && act.status === "idle";
@@ -500,18 +504,18 @@ function compose() {
   const h = $("held");
   h.hidden = !other;
   if (handoff) h.textContent = "This session is open in VS Code. When you send, it continues here and stops in VS Code. Open it again in VS Code to continue there.";
-  else if (held && act.entrypoint === "claude-vscode") h.textContent = "Claude Code works on this session in VS Code. You can send when it finishes.";
-  else if (held) h.textContent = `This session is open in ${act.entrypoint === "cli" ? "a terminal" : "another Claude Code"}. Close it there to continue here.`;
-  form.classList.toggle("off", !!held);
-  text.disabled = !!held;
+  else if (held && act.entrypoint === "claude-vscode") h.textContent = "Claude Code works on this session in VS Code. A message you send waits in the queue, and goes here when it finishes there.";
+  else if (held) h.textContent = `This session is open in ${act.entrypoint === "cli" ? "a terminal" : "another Claude Code"}. A message you send waits in the queue until you close it there.`;
+  form.classList.remove("off");
+  text.disabled = false;
   const busy = !!run?.busy;
   $("stop").hidden = !busy;
-  $("go").disabled = !!held || !text.value.trim();
+  $("go").disabled = !text.value.trim();
   const talk = $("talk");
   talk.setAttribute("aria-pressed", String(voiceOn()));
   talk.disabled = !voiceOn() && (!!held || !(newCwd || sess?.cwd || startedIn));
   talk.title = voiceOn() ? "End the voice" : "Talk (voice mode)";
-  if (!held && !$("status").classList.contains("error")) setStatus(run?.asks?.length ? "Claude Code waits for your answer." : busy ? "Claude Code is working. A new message waits for its turn." : "");
+  if (!held && !$("status").classList.contains("error")) setStatus(run?.asks?.length ? "Claude Code waits for your answer." : busy ? "Claude Code is working." : "");
   if (run?.error) setStatus(run.error, true);
   renderAsks(run?.asks || []);
 }
@@ -635,23 +639,40 @@ form.addEventListener("submit", async (e) => {
   if (!cwd) return setStatus("The folder of this session is not known yet. Try again in a moment.", true);
   text.value = "";
   grow();
-  setStatus(newCwd ? "Starting Claude Code…" : act && !run ? "Moving the session from VS Code…" : "");
+  // A message that will wait shows in the queue, not in the conversation.
+  const waits = !newCwd && queueLikely();
+  setStatus(newCwd ? "Starting Claude Code…" : !waits && act && !run ? "Moving the session from VS Code…" : "");
   const bubble = el("div", "msg-user pending", msg);
-  pending.push({ text: msg, node: bubble });
-  conv.appendChild(bubble);
-  $("empty")?.remove();
-  scroller.scrollTop = scroller.scrollHeight;
+  const show = () => {
+    pending.push({ text: msg, node: bubble });
+    conv.appendChild(bubble);
+    $("empty")?.remove();
+    scroller.scrollTop = scroller.scrollHeight;
+  };
+  const hide = () => {
+    bubble.remove();
+    pending = pending.filter((p) => p.node !== bubble);
+  };
+  if (!waits) show();
   const r = await post("/run", { cwd, session_id: newCwd ? undefined : current, text: msg }).catch(() => null);
   const j = r ? await r.json().catch(() => ({})) : { message: "The Tether daemon does not answer." };
   if (!r?.ok) {
-    bubble.remove();
-    pending = pending.filter((p) => p.node !== bubble);
+    hide();
     text.value = msg;
     grow();
     setStatus(j.message || `Error ${r?.status}`, true);
     return;
   }
   setStatus("");
+  if (j.queued) {
+    hide();
+    if (j.session_id === current && !queue?.entries.some((e) => e.id === j.queued.id)) {
+      queue = { ...(queue ?? emptyQueue()), entries: [...(queue?.entries ?? []), j.queued] };
+      renderQueue();
+    }
+    return;
+  }
+  if (waits) show();
   if (newCwd) {
     // The new session has an id now: open it, and keep the message on screen until it is in the file.
     const keep = pending;
@@ -678,6 +699,7 @@ function newSession(cwd, push) {
   stopVoice();
   es?.close(); es = null;
   current = null; sess = null; act = null; run = null; pending = [];
+  resetQueue();
   newCwd = cwd;
   renderGroups();
   nodes.clear();
@@ -694,6 +716,209 @@ function newSession(cwd, push) {
   setStatus("");
   compose();
   text.focus();
+}
+
+// --- queue ---------------------------------------------------------------------------------------
+// "Up next", as in the Endless chat: messages that wait for Claude Code to finish. The daemon keeps
+// the queue (queue.ts) and sends one message after each turn; this page shows it and changes it.
+
+const QICON = {
+  up: '<path d="M12 19V5M5 12l7-7 7 7"/>',
+  down: '<path d="M12 5v14M19 12l-7 7-7-7"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  remove: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/>',
+};
+const PAUSED = {
+  stopped: "Paused because you stopped the reply",
+  failed: "Paused because a message could not be sent",
+  busy: "Paused because the session is still busy",
+  restored: "Paused after you restored a message",
+  restarted: "Paused because Tether restarted",
+};
+let editing = null; // the id of the entry in the editor
+
+const emptyQueue = () => ({ entries: [], paused: false, reason: null, sending: false, error: null });
+
+function resetQueue() {
+  queue = null;
+  editing = null;
+  hideToast();
+  renderQueue();
+}
+
+// Will the daemon put a message in the queue? (It decides; this only keeps the page calm.)
+function queueLikely() {
+  const handoff = act && !run && act.entrypoint === "claude-vscode" && act.status === "idle";
+  return !!(run?.busy || run?.asks?.length || (act && !run && !handoff) || queue?.entries.length || queue?.sending);
+}
+
+function say(msg) {
+  const s = $("qsay");
+  s.textContent = "";
+  requestAnimationFrame(() => (s.textContent = msg));
+}
+
+async function queueOp(op, args, done) {
+  if (!current) return;
+  const id = current;
+  const r = await post(`/sessions/${id}/queue`, { op, ...args }).catch(() => null);
+  const j = r ? await r.json().catch(() => ({})) : { message: "The Tether daemon does not answer." };
+  if (!r?.ok) {
+    setStatus(j.message || `Error ${r?.status}`, true);
+    return false;
+  }
+  if (id === current && j.entries) {
+    queue = j;
+    renderQueue();
+    compose();
+  }
+  if (done) say(done);
+  return true;
+}
+
+function qbutton(kind, label, onclick, disabled) {
+  const b = el("button", "qicon");
+  b.type = "button";
+  b.title = label;
+  b.setAttribute("aria-label", label);
+  b.disabled = !!disabled;
+  b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${QICON[kind]}</svg>`;
+  b.onclick = onclick;
+  return b;
+}
+
+// Send now stops the reply that runs here; Tether cannot stop VS Code or a terminal.
+function canSendNow() {
+  return !(act && !run && !(act.entrypoint === "claude-vscode" && act.status === "idle"));
+}
+
+function renderQueue() {
+  const box = $("queue");
+  const q = queue;
+  const entries = q?.entries ?? [];
+  if (editing && !entries.some((e) => e.id === editing)) editing = null;
+  if (!entries.length && !editing) {
+    box.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+  // Keep what the person types in the editor when the queue changes under it.
+  const draft = box.querySelector(".qedit textarea")?.value;
+  box.hidden = false;
+  const head = el("div", "qhead");
+  const label = editing ? "Editing message" : q.paused ? PAUSED[q.reason] ?? "Paused" : `Up next · ${entries.length}`;
+  head.appendChild(el("span", "qlabel", label));
+  if (editing) {
+    const c = el("button", "qbtn", "Cancel");
+    c.type = "button";
+    c.onclick = () => {
+      editing = null;
+      renderQueue();
+      queueOp("edit_cancel", {}, "Queue updated");
+      text.focus();
+    };
+    head.appendChild(c);
+  } else {
+    const b = el("button", "qbtn", q.paused ? "Continue queue" : "Pause queue");
+    b.type = "button";
+    b.onclick = () => queueOp(q.paused ? "resume" : "pause", {}, "Queue updated");
+    head.appendChild(b);
+  }
+  const parts = [head];
+  if (q.error) parts.push(el("div", "qerr", `Could not send a queued message. It is back in the queue. ${q.error}`));
+  const list = el("div", "qlist");
+  list.setAttribute("role", "list");
+  list.setAttribute("aria-label", "Up next");
+  entries.forEach((e, i) => {
+    const row = el("div", "qitem" + (q.paused ? " paused" : ""));
+    row.setAttribute("role", "listitem");
+    if (e.id === editing) {
+      row.classList.add("qedit");
+      const ta = el("textarea");
+      ta.rows = 2;
+      ta.value = draft ?? e.text;
+      ta.setAttribute("aria-label", "Queued message");
+      const save = el("button", "qbtn strong", "Save changes");
+      save.type = "button";
+      const commit = async () => {
+        const t = ta.value.trim();
+        if (!t) return;
+        if (await queueOp("edit", { id: e.id, text: t }, "Queue updated")) {
+          editing = null;
+          renderQueue();
+          text.focus();
+        }
+      };
+      save.onclick = commit;
+      ta.addEventListener("keydown", (k) => {
+        if (k.key === "Enter" && !k.shiftKey && !k.isComposing) { k.preventDefault(); commit(); }
+        if (k.key === "Escape") { k.preventDefault(); k.stopPropagation(); head.querySelector("button").click(); }
+      });
+      row.append(ta, save);
+      list.appendChild(row);
+      requestAnimationFrame(() => { if (document.activeElement !== ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } });
+      return;
+    }
+    const t = el("p", "qtext", e.text);
+    t.title = e.text;
+    const acts = el("div", "qacts");
+    if (entries.length > 1) {
+      acts.append(
+        qbutton("up", "Move up", () => queueOp("move", { id: e.id, delta: -1 }, `Message moved to position ${i}`), i === 0 || !!editing),
+        qbutton("down", "Move down", () => queueOp("move", { id: e.id, delta: 1 }, `Message moved to position ${i + 2}`), i === entries.length - 1 || !!editing),
+      );
+    }
+    acts.append(
+      qbutton("edit", "Edit queued message", async () => {
+        if (await queueOp("edit_start", { id: e.id }, "Queue paused for editing")) {
+          editing = e.id;
+          renderQueue();
+        }
+      }, !!editing),
+      qbutton("remove", "Remove queued message", async () => {
+        if (await queueOp("remove", { id: e.id }, "Queued message removed")) {
+          const u = { entry: e, index: i, session: current, cwd: sess?.cwd || startedIn };
+          showToast("Queued message removed", "Undo", async () => {
+            if (u.session !== current) return;
+            await queueOp("restore", { id: u.entry.id, text: u.entry.text, index: u.index, cwd: u.cwd }, "Message restored. Queue paused");
+          });
+        }
+      }, !!editing),
+    );
+    const now = el("button", "qbtn", "Send now");
+    now.type = "button";
+    now.disabled = !!editing || !canSendNow();
+    now.title = canSendNow() ? (run?.busy ? "Stop the reply and send this message next" : "Send this message next") : "Tether cannot stop Claude Code in VS Code or in a terminal";
+    now.onclick = () => queueOp("send_now", { id: e.id }, run?.busy ? "Stopping the reply. This message goes next" : "Sending this message next");
+    row.append(t, acts, now);
+    list.appendChild(row);
+  });
+  parts.push(list);
+  box.replaceChildren(...parts);
+}
+
+let toastTimer = null;
+function showToast(msg, actLabel, onAct) {
+  const t = $("toast");
+  t.replaceChildren(el("span", null, msg));
+  if (actLabel) {
+    const b = el("button", "qbtn strong", actLabel);
+    b.type = "button";
+    b.onclick = () => { hideToast(); onAct(); };
+    t.appendChild(b);
+  }
+  const x = el("button", "qicon", "×");
+  x.type = "button";
+  x.setAttribute("aria-label", "Close");
+  x.onclick = hideToast;
+  t.appendChild(x);
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, 15000);
+}
+function hideToast() {
+  clearTimeout(toastTimer);
+  $("toast").hidden = true;
 }
 
 // --- questions -----------------------------------------------------------------------------------

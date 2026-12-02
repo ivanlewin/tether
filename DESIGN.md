@@ -289,8 +289,18 @@ the first client of phase 2.
   ("Mac audio", below), and links open in the browser.
 - Runs (`runner.ts`): one `ClaudeRun` per session that the daemon runs, with the person's own
   settings and login. A run with nothing to do for 15 minutes ends; the next message resumes the
-  session. A session that another process holds (VS Code, a terminal) is read only in the page, and
-  `/run` refuses it (409 `held`).
+  session. A message to a session that is busy (Tether's own run at work or waiting for an answer,
+  VS Code at work, a terminal, another SDK app) goes to the queue.
+- The queue ("Up next", `queue.ts`, 2026-12-02), like the one in the Endless chat: the daemon keeps
+  one per session and sends one message after each finished turn; when VS Code holds the session,
+  the next message waits until VS Code is idle, then the handoff runs. In the page: Pause and
+  Continue, Move up and Move down, Edit (pauses while the editor is open), Remove with Undo (Undo
+  pauses), and Send now (it stops Tether's own reply; Tether cannot stop VS Code or a terminal).
+  Stop pauses the queue. It is in the daemon, not in the browser, so it goes on when the page
+  closes; it is saved in `queue.json` next to the index and comes back paused after a restart.
+  `POST /run` answers `{session_id, queued}` when the message waits; `POST /sessions/:id/queue`
+  `{op: remove | restore | move | edit_start | edit | edit_cancel | pause | resume | send_now}`;
+  the live stream sends `queue` events.
 - Slices:
   1. Sidebar (groups and search from `/groups`) and the full conversation, live, read only.
   2. A text box: `runner.ts` keeps one `ClaudeRun` per session that the daemon runs; prompt,
@@ -336,8 +346,9 @@ The person asked: why not have a VS Code session open in VS Code and in the web 
   - When the person opens the session again in VS Code, Tether's idle run ends (it checks every
     2 s), so VS Code has it back. Tested in a sandbox with a stand-in `claude-vscode` process: one
     branch, no fork.
-  - Not ended: a session at work in VS Code (send when it finishes), and a terminal session (the
-    terminal is the person's own window).
+  - Not ended: a session at work in VS Code (the message waits in the queue until VS Code is idle),
+    and a terminal session (the terminal is the person's own window; the message waits until it
+    closes).
 
 ## Status (2026-11-27)
 

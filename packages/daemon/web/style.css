@@ -255,3 +255,35 @@ body.answering .qcard.open-q { display: none; }
   #conv { padding: 14px 16px 32px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* The queue ("Up next"): messages that wait for Claude Code to finish. As in the Endless chat. */
+.queue { display: grid; gap: 4px; }
+.qhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 0 4px; }
+.qlabel { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.qbtn { border: 0; background: var(--sunk); color: var(--fg); font: inherit; font-size: 12.5px; padding: 5px 10px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
+.qbtn:hover:not(:disabled), .qbtn:focus-visible { background: var(--hover); outline: none; }
+.qbtn:disabled { color: var(--faint); cursor: default; }
+.qbtn.strong { background: var(--fg); color: var(--bg); }
+.qbtn.strong:hover { background: var(--fg); opacity: 0.85; }
+.qerr { font-size: 12.5px; color: var(--err); padding: 0 4px; }
+.qlist { display: flex; flex-direction: column; gap: 4px; max-height: 12rem; overflow-y: auto; scrollbar-width: none; }
+.qitem { display: flex; align-items: center; gap: 4px; min-width: 0; border-radius: 12px; background: color-mix(in srgb, var(--sunk) 70%, transparent); padding: 4px 6px 4px 12px; }
+.qtext { flex: 1; min-width: 0; margin: 0; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qitem.paused .qtext { color: var(--muted); }
+.qacts { display: flex; align-items: center; gap: 2px; color: var(--muted); }
+@media (hover: hover) {
+  .qacts { opacity: 0; transition: opacity 0.12s; }
+  .qitem:hover .qacts, .qitem:focus-within .qacts { opacity: 1; }
+}
+.qicon { width: 28px; height: 28px; border: 0; border-radius: 7px; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; font-size: 16px; line-height: 1; flex: none; }
+.qicon svg { width: 15px; height: 15px; }
+.qicon:hover:not(:disabled), .qicon:focus-visible { background: var(--hover); color: var(--fg); outline: none; }
+.qicon:disabled { opacity: 0.35; cursor: default; }
+.qitem .qbtn { background: none; color: var(--muted); }
+.qitem .qbtn:hover:not(:disabled), .qitem .qbtn:focus-visible { background: var(--hover); color: var(--fg); }
+.qitem.qedit { flex-direction: column; align-items: stretch; gap: 6px; padding: 8px; background: var(--card); border: 1px solid var(--line); }
+.qedit textarea { width: 100%; border: 0; outline: 0; resize: none; background: transparent; color: var(--fg); font: inherit; font-size: 13.5px; line-height: 1.5; max-height: 30vh; padding: 0 4px; }
+.qedit .qbtn { align-self: flex-end; }
+.qedit .qbtn.strong, .qitem .qbtn.strong { background: var(--fg); color: var(--bg); }
+.toast { display: flex; align-items: center; gap: 8px; font-size: 13px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 4px 4px 4px 12px; box-shadow: 0 4px 14px rgba(0,0,0,0.08); }
+.toast > span { flex: 1; }
