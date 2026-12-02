@@ -41,7 +41,10 @@
         "command": "tether.openApp",
         "title": "Open Tether",
         "category": "Tether",
-        "icon": "$(comment-discussion)"
+        "icon": {
+          "light": "media/tether-light.svg",
+          "dark": "media/tether-dark.svg"
+        }
       },
       {
         "command": "tether.search",
@@ -252,6 +255,12 @@
         {
           "command": "tether.openSessionInClaude",
           "when": "false"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "tether.openApp",
+          "group": "navigation@-10"
         }
       ]
     },
