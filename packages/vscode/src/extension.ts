@@ -96,14 +96,22 @@ export function activate(context: vscode.ExtensionContext) {
 export function deactivate() {}
 
 async function pickSort(sidebar: SidebarProvider) {
-  const items: (vscode.QuickPickItem & { mode: SortMode })[] = [
+  type Item = vscode.QuickPickItem & { mode?: SortMode; deleted?: boolean };
+  const items: Item[] = [
+    { label: "Sort groups", kind: vscode.QuickPickItemKind.Separator },
     { mode: "recent", label: "Recent activity", description: "The group with the newest session first" },
     { mode: "name", label: "Name", description: "A to Z" },
     { mode: "custom", label: "Custom", description: "Drag a group header to move it" },
+    { label: "Filter", kind: vscode.QuickPickItemKind.Separator },
+    { deleted: true, label: "Show deleted folders", description: "Folders that no longer exist, and their sessions" },
   ];
-  for (const i of items) if (i.mode === sidebar.sort) i.label = `$(check) ${i.label}`;
-  const pick = await vscode.window.showQuickPick(items, { title: "Sort groups", placeHolder: "The current workspace always comes first" });
-  if (pick) await sidebar.setSort(pick.mode);
+  for (const i of items) {
+    const on = i.mode ? i.mode === sidebar.sort : i.deleted ? sidebar.showDeleted : false;
+    if (on) i.label = `$(check) ${i.label}`;
+  }
+  const pick = await vscode.window.showQuickPick(items, { title: "Sort and filter", placeHolder: "The current workspace always comes first" });
+  if (pick?.mode) await sidebar.setSort(pick.mode);
+  else if (pick?.deleted) await sidebar.setShowDeleted(!sidebar.showDeleted);
 }
 
 function plural(n: number, one: string) {

@@ -65,7 +65,7 @@
       },
       {
         "command": "tether.sortGroups",
-        "title": "Sort groups",
+        "title": "Sort and filter",
         "category": "Tether",
         "icon": "$(list-filter)"
       },

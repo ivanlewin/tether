@@ -9,6 +9,8 @@ export type SortMode = "recent" | "name" | "custom";
 
 const SORT_KEY = "tether.groupSort";
 const ORDER_KEY = "tether.groupOrder";
+// Off by default: folders that no longer exist (merged worktrees) and their sessions are hidden.
+const SHOW_DELETED_KEY = "tether.showDeleted";
 const COLLAPSED_KEY = "tether.collapsed";
 const SUB_OPEN_KEY = "tether.subgroupOpen";
 const ARCHIVED_OPEN_KEY = "tether.archivedOpen";
@@ -66,6 +68,15 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   get sort(): SortMode {
     return this.context.globalState.get<SortMode>(SORT_KEY) ?? "recent";
   }
+  get showDeleted(): boolean {
+    return this.context.globalState.get<boolean>(SHOW_DELETED_KEY) ?? false;
+  }
+
+  async setShowDeleted(on: boolean) {
+    await this.context.globalState.update(SHOW_DELETED_KEY, on);
+    this.refresh();
+  }
+
 
   async setSort(mode: SortMode) {
     await this.context.globalState.update(SORT_KEY, mode);
@@ -160,7 +171,12 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       const subOpen = gs.get<Record<string, boolean>>(SUB_OPEN_KEY) ?? {};
       const groupNames = new Map(data.groups.map((g) => [g.repo_root, g.name]));
 
-      const groups: ViewGroup[] = this.order(data.groups, current, searching).map((g) => {
+      // A search shows everything; the list hides deleted folders unless the person turns them on.
+      const hide = !searching && !this.showDeleted;
+      const shown = hide
+        ? data.groups.filter((g) => g.exists).map((g) => ({ ...g, subgroups: g.subgroups.filter((sg) => sg.exists) })).filter((g) => g.subgroups.length)
+        : data.groups;
+      const groups: ViewGroup[] = this.order(shown, current, searching).map((g) => {
         const isCurrent = current.some((c) => c.repo_root === g.repo_root);
         const flat = g.subgroups.length === 1;
         const subs = orderSubs(
@@ -188,7 +204,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
           deleted: !g.exists,
           current: isCurrent,
           open: searching || !collapsed.has(g.repo_root),
-          count: g.count,
+          count: hide ? g.subgroups.reduce((n, sg) => n + sg.sessions.length, 0) : g.count,
           flat,
           subs,
         };

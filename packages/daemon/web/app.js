@@ -56,11 +56,24 @@ async function loadLive() {
   } catch {}
 }
 
+// Folders that no longer exist (merged worktrees): hidden unless the person shows them, or searches.
+let showDeleted = false;
+try { showDeleted = localStorage.getItem("tether.showDeleted") === "1"; } catch {}
+
 function renderGroups() {
   const nav = $("groups");
   const out = [];
   const searching = !!query;
-  for (const g of data.groups) {
+  const hide = !searching && !showDeleted;
+  let hidden = 0;
+  const groups = [];
+  for (const g0 of data.groups) {
+    if (!hide) { groups.push(g0); continue; }
+    const subgroups = g0.exists === false ? [] : g0.subgroups.filter((s) => s.exists);
+    hidden += g0.subgroups.length - subgroups.length;
+    if (subgroups.length) groups.push({ ...g0, subgroups, count: subgroups.reduce((n, s) => n + s.sessions.length, 0) });
+  }
+  for (const g of groups) {
     const gkey = "g:" + g.repo_root;
     const box = el("div", "group" + (closed.has(gkey) && !searching ? " closed" : ""));
     const head = el("div", "ghead");
@@ -105,6 +118,15 @@ function renderGroups() {
     out.push(box);
   }
   if (!out.length) out.push(el("div", "side-note", query ? "No session matches." : "No sessions."));
+  if (!searching && (hidden || showDeleted)) {
+    const t = el("button", "more deleted-toggle", showDeleted ? "Hide deleted folders" : `Show ${hidden} deleted folder${hidden === 1 ? "" : "s"}`);
+    t.onclick = () => {
+      showDeleted = !showDeleted;
+      try { localStorage.setItem("tether.showDeleted", showDeleted ? "1" : "0"); } catch {}
+      renderGroups();
+    };
+    out.push(t);
+  }
   nav.replaceChildren(...out);
 }
 

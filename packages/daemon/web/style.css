@@ -67,6 +67,7 @@ button { font: inherit; color: inherit; }
 .dot.idle { background: var(--ok); }
 .more { border: 0; background: transparent; color: var(--accent); font-size: 12.5px; padding: 4px 10px; cursor: pointer; }
 .side-note { color: var(--muted); font-size: 13px; padding: 12px 10px; }
+.deleted-toggle { margin: 10px 0 0 10px; color: var(--faint); }
 @keyframes pulse { 50% { opacity: 0.45; } }
 
 /* --- main --------------------------------------------------------------------------------------- */
