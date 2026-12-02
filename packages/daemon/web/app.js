@@ -260,7 +260,7 @@ function open(id, push, replace) {
   es.addEventListener("items", (m) => upsert(JSON.parse(m.data).items));
   es.addEventListener("activity", (m) => setActivity(JSON.parse(m.data)));
   es.addEventListener("session", (m) => { header(JSON.parse(m.data)); loadGroups(); });
-  es.addEventListener("run", (m) => { run = JSON.parse(m.data); compose(); });
+  es.addEventListener("run", (m) => { run = JSON.parse(m.data); compose(); refreshAllSteps(); });
   es.addEventListener("queue", (m) => { queue = JSON.parse(m.data); renderQueue(); compose(); });
   es.addEventListener("error", (m) => { if (m.data) setStatus(JSON.parse(m.data).message, true); });
   es.onerror = () => { if (es.readyState === EventSource.CLOSED) $("where").textContent = "The live connection closed."; };
@@ -282,6 +282,7 @@ function setActivity(a) {
   p.textContent = !a ? "Not running" : a.status === "busy" ? `Working in ${where}` : a.status === "waiting" ? `Waiting for you in ${where}` : `Open in ${where}`;
   act = a;
   for (const f of conv.querySelectorAll(".foot.waiting")) f.textContent = waitingText();
+  refreshAllSteps();
   compose();
 }
 
@@ -292,7 +293,7 @@ function reset(d) {
   more = d.more;
   firstId = d.items[0]?.id ?? null;
   if (more) conv.appendChild(olderButton());
-  for (const it of d.items) conv.appendChild(render(it));
+  for (const it of d.items) place(conv, render(it));
   settle(d.items);
   scroller.scrollTop = scroller.scrollHeight;
 }
@@ -306,7 +307,7 @@ function olderButton() {
     const h = scroller.scrollHeight;
     const frag = document.createDocumentFragment();
     if (d.more) frag.appendChild(olderButton());
-    for (const it of d.items) if (!nodes.has(it.id)) frag.appendChild(render(it));
+    for (const it of d.items) if (!nodes.has(it.id)) place(frag, render(it));
     b.replaceWith(frag);
     firstId = d.items[0]?.id ?? firstId;
     scroller.scrollTop += scroller.scrollHeight - h;
@@ -322,11 +323,42 @@ function upsert(items) {
     if (old) {
       if (old.tagName === "DETAILS" && old.open) { node.open = true; fill(node, it); }
       old.replaceWith(node);
-    } else conv.appendChild(node);
+      refreshSteps(node.closest(".steps"));
+    } else place(conv, node);
   }
   settle(items);
   if (stick) scroller.scrollTop = scroller.scrollHeight;
 }
+
+// Tool calls and thoughts in a row fold into one block, as in the Endless chat: "Worked through
+// 5 steps" when done; the step that runs now, with a spinner, while Claude Code works. Open, the
+// steps show as a timeline, and each one opens to its details.
+function place(parent, node) {
+  if (!node.classList.contains("row")) return parent.appendChild(node);
+  let g = parent.lastElementChild;
+  if (!g?.classList.contains("steps")) {
+    g = el("details", "steps");
+    const s = el("summary");
+    s.append(el("span", "chev"), el("span", "spin"), el("span", "head"));
+    g.append(s, el("div", "slist"));
+    parent.appendChild(g);
+  }
+  g.lastElementChild.appendChild(node);
+  refreshSteps(g);
+}
+
+function refreshSteps(g) {
+  if (!g) return;
+  const rows = [...g.lastElementChild.children];
+  const working = !!(run?.busy || act?.status === "busy");
+  const live = working ? rows.findLast((r) => r.classList.contains("pending")) : null;
+  const failed = rows.filter((r) => r.classList.contains("err")).length;
+  g.classList.toggle("live", !!live);
+  const head = g.querySelector(".head");
+  if (live) head.textContent = [...live.querySelectorAll("summary > .name, summary > .what")].map((x) => x.textContent).filter(Boolean).join(" · ") || "Working…";
+  else head.textContent = `Worked through ${rows.length} step${rows.length === 1 ? "" : "s"}${failed ? ` · ${failed} failed` : ""}`;
+}
+const refreshAllSteps = () => conv.querySelectorAll(".steps").forEach(refreshSteps);
 
 function render(it) {
   const n = build(it);
@@ -375,7 +407,7 @@ function build(it) {
     case "thinking": {
       const det = el("details", "row " + it.kind + (it.kind === "tool" ? (!it.result ? " pending" : it.result.error ? " err" : "") : ""));
       const sum = el("summary");
-      if (it.kind === "thinking") sum.append(el("span", "what", "Thinking"));
+      if (it.kind === "thinking") sum.append(el("span", "mark"), el("span", "name", "Thinking"));
       else sum.append(el("span", "mark"), el("span", "name", toolName(it.name)), el("span", "what", toolLine(it)));
       det.appendChild(sum);
       det.addEventListener("toggle", () => { if (det.open) fill(det, it); });
