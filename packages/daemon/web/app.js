@@ -301,12 +301,34 @@ function reset(d) {
   findSoon();
 }
 
+// Earlier messages load on their own when the person scrolls near the top (and stay where they
+// read). The button is a fallback for a failed load.
+const olderSeen = new IntersectionObserver((list) => {
+  for (const x of list) if (x.isIntersecting) x.target.onclick?.();
+}, { root: scroller, rootMargin: "800px 0px 0px 0px" });
+
 function olderButton() {
-  const b = el("button", "btn older", "Show earlier messages");
-  b.onclick = async () => {
+  const b = el("button", "btn older quiet", "Loading earlier messages…");
+  b.setAttribute("aria-label", "Load earlier messages");
+  requestAnimationFrame(() => b.isConnected && olderSeen.observe(b));
+  let busy = null;
+  b.onclick = () => (busy ??= load().finally(() => (busy = null)));
+  const load = async () => {
+    olderSeen.unobserve(b);
     b.disabled = true;
-    const r = await fetch(`/sessions/${current}/transcript?before=${encodeURIComponent(firstId)}`);
-    const d = await r.json();
+    b.textContent = "Loading earlier messages…";
+    const id = current;
+    let d;
+    try {
+      const r = await fetch(`/sessions/${id}/transcript?before=${encodeURIComponent(firstId)}`);
+      if (!r.ok) throw new Error();
+      d = await r.json();
+    } catch {
+      b.disabled = false;
+      b.textContent = "Could not load earlier messages. Try again";
+      return;
+    }
+    if (id !== current || !b.isConnected) return;
     const h = scroller.scrollHeight;
     const frag = document.createDocumentFragment();
     if (d.more) frag.appendChild(olderButton());
