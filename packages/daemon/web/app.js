@@ -262,7 +262,7 @@ function open(id, push, replace) {
   es.addEventListener("items", (m) => upsert(JSON.parse(m.data).items));
   es.addEventListener("activity", (m) => setActivity(JSON.parse(m.data)));
   es.addEventListener("session", (m) => { header(JSON.parse(m.data)); loadGroups(); });
-  es.addEventListener("run", (m) => { run = JSON.parse(m.data); compose(); refreshAllSteps(); });
+  es.addEventListener("run", (m) => { run = JSON.parse(m.data); refreshAllSteps(); compose(); });
   es.addEventListener("queue", (m) => { queue = JSON.parse(m.data); renderQueue(); compose(); });
   es.addEventListener("error", (m) => { if (m.data) setStatus(JSON.parse(m.data).message, true); });
   es.onerror = () => { if (es.readyState === EventSource.CLOSED) $("where").textContent = "The live connection closed."; };
@@ -320,6 +320,7 @@ function olderButton() {
 
 function upsert(items) {
   findSoon();
+  workEl.remove(); // so that a new step joins the steps block before it
   const stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
   for (const it of items) {
     const old = nodes.get(it.id);
@@ -518,6 +519,38 @@ function diff(file, edits) {
   return box;
 }
 
+// --- working --------------------------------------------------------------------------------------
+// While Claude Code works on the open session, the end of the conversation says so: pulsing dots,
+// "Thinking…" (right after a message) or "Working…", and the time so far. A steps block that runs
+// now shows its own step instead.
+
+const workEl = el("div", "working");
+workEl.setAttribute("role", "status");
+workEl.append(el("span", "dots"), el("span", "wlabel"), el("span", "wtime"));
+workEl.querySelector(".dots").append(el("i"), el("i"), el("i"));
+let busySince = null, expecting = 0, workTimer = null;
+
+function updateWorking() {
+  if (run?.busy) expecting = 0;
+  const busy = !!current && !!(run?.busy || act?.status === "busy" || Date.now() - expecting < 15000);
+  busySince = busy ? busySince ?? Date.now() : null;
+  workEl.remove();
+  const last = conv.lastElementChild;
+  const show = busy && !(last?.classList.contains("steps") && last.classList.contains("live"));
+  clearInterval(workTimer);
+  if (!show) return;
+  workEl.querySelector(".wlabel").textContent = last?.classList.contains("msg-user") ? "Thinking…" : "Working…";
+  const tick = () => {
+    const s = Math.floor((Date.now() - busySince) / 1000);
+    workEl.querySelector(".wtime").textContent = s < 2 ? "" : s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+  };
+  tick();
+  workTimer = setInterval(tick, 1000);
+  const stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+  conv.appendChild(workEl);
+  if (stick) scroller.scrollTop = scroller.scrollHeight;
+}
+
 // --- move between messages -----------------------------------------------------------------------
 // Up and down go to the person's previous and next message (the start of each turn); past the
 // last one, down goes to the newest part. At the top, up loads the earlier messages.
@@ -619,7 +652,7 @@ function runFind(keep) {
   hits = [];
   if (q) {
     const walk = document.createTreeWalker(conv, NodeFilter.SHOW_TEXT, {
-      acceptNode: (n) => (n.parentElement.closest(".older, .more, button.x, svg") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+      acceptNode: (n) => (n.parentElement.closest(".older, .more, button.x, svg, .working") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
     });
     for (let n; (n = walk.nextNode()); ) {
       const t = n.data.toLowerCase();
@@ -722,7 +755,8 @@ function compose() {
   talk.setAttribute("aria-pressed", String(voiceOn()));
   talk.disabled = !voiceOn() && (!!held || !(newCwd || sess?.cwd || startedIn));
   talk.title = voiceOn() ? "End the voice" : "Talk (voice mode)";
-  if (!held && !$("status").classList.contains("error")) setStatus(run?.asks?.length ? "Claude Code waits for your answer." : busy ? "Claude Code is working." : "");
+  if (!held && !$("status").classList.contains("error")) setStatus(run?.asks?.length ? "Claude Code waits for your answer." : "");
+  updateWorking();
   if (run?.error) setStatus(run.error, true);
   renderAsks(run?.asks || []);
 }
@@ -1093,10 +1127,16 @@ form.addEventListener("submit", async (e) => {
     bubble.remove();
     pending = pending.filter((p) => p.node !== bubble);
   };
-  if (!waits) show();
+  if (!waits) {
+    show();
+    expecting = Date.now();
+    updateWorking();
+  }
   const r = await post("/run", { cwd, session_id: newCwd ? undefined : current, text: msg, attachments: sent.map((a) => a.id) }).catch(() => null);
   const j = r ? await r.json().catch(() => ({})) : { message: "The Tether daemon does not answer." };
   if (!r?.ok) {
+    expecting = 0;
+    updateWorking();
     hide();
     atts = [...sent, ...atts];
     renderTray();
@@ -1134,6 +1174,7 @@ function settle(items) {
     if (i >= 0) { pending[i].node.remove(); pending.splice(i, 1); }
   }
   for (const p of pending) conv.appendChild(p.node);
+  updateWorking();
 }
 
 function newSession(cwd, push) {
