@@ -427,7 +427,7 @@ function compose() {
   const talk = $("talk");
   talk.setAttribute("aria-pressed", String(voiceOn()));
   talk.disabled = !voiceOn() && (!!held || !(newCwd || sess?.cwd || startedIn));
-  talk.title = voiceOn() ? "End the voice" : EMBED === "vscode" ? "Talk (opens in your browser)" : "Talk (voice mode)";
+  talk.title = voiceOn() ? "End the voice" : "Talk (voice mode)";
   if (!held && !$("status").classList.contains("error")) setStatus(run?.asks?.length ? "Claude Code waits for your answer." : busy ? "Claude Code is working. A new message waits for its turn." : "");
   if (run?.error) setStatus(run.error, true);
   renderAsks(run?.asks || []);
@@ -466,14 +466,10 @@ function talk() {
   if (voiceOn()) return stopVoice();
   const cwd = newCwd || sess?.cwd || startedIn;
   if (!cwd || $("talk").disabled) return;
-  // VS Code tabs cannot use the microphone: the extension opens the voice in the browser.
-  if (EMBED === "vscode") {
-    parent.postMessage({ type: "voice", session: newCwd ? undefined : current, cwd }, "*");
-    return setStatus("The voice opens in your browser. VS Code tabs cannot use the microphone.");
-  }
   setStatus("");
   startVoice(
-    { cwd, session_id: newCwd ? undefined : current, title: sess?.title },
+    // VS Code tabs cannot use the microphone: there the daemon uses the Mac's own (macaudio.ts).
+    { cwd, session_id: newCwd ? undefined : current, title: sess?.title, native: EMBED === "vscode" },
     {
       onChange: compose,
       onNotice: (msg, isError) => setStatus(msg, isError),
@@ -518,7 +514,6 @@ async function loadVoices() {
   }
 }
 if (EMBED === "vscode") {
-  $("vpick").closest(".vpick").hidden = true;
   // Links leave the tab: the extension opens them in the browser.
   document.addEventListener("click", (e) => {
     const a = e.target.closest?.("a[href]");

@@ -229,6 +229,18 @@ every real request to Tether, and Tether gives it to Claude Code.
   addition (`TETHER_PROMPT` in `runner.ts`) tells Claude Code that such a message is a speech
   transcript and asks for a short spoken summary first (no code in it). The transcript strips the
   mark and the page shows a voice mark.
+- Mac audio (2026-12-02), for the VS Code tab: `POST /talk {native: true, …}`. The daemon opens
+  GPT-Live's primary WebSocket (`session.start` with `audio/pcm` 24 kHz; delegations and transcripts
+  arrive on it too) and runs `tether-audio` (`macos/audio.swift`): AVAudioEngine with voice
+  processing (echo cancellation), microphone PCM on stdout, audio to play on stdin. GPT-Live sends
+  its audio at speaking speed, silence included (measured: 22.1 s of audio over 22.4 s), and it has
+  no "stop playback" event: when the person interrupts it simply sends other audio, so the helper
+  keeps a short queue (at most 0.6 s). Levels and captions go to the page over the talk's SSE. The
+  helper is built on first use (`xcrun swiftc`, embedded Info.plist with a microphone text, ad hoc
+  signature `dev.tether.audio`) into `~/.tether/tether-audio`. Because Tether.app's launcher
+  `execv`s node, macOS would treat a child of the daemon as node for the microphone; so the helper
+  starts itself again with responsibility disclaimed (`responsibility_spawnattrs_setdisclaim`, as
+  Terminal and VS Code do), and macOS asks for "Tether Voice". One Mac-audio conversation at a time.
 - Answers and Stop on screen go through the session routes (`web.ts`); the voice hears of an
   answer on screen through the run's `asked` event.
 - Tested end to end (2026-11-27) in headless Chrome with a recorded voice as a fake microphone
@@ -273,9 +285,8 @@ the first client of phase 2.
   Archive are buttons on the row on hover, not menu items. The tab shows the web app: a webview with an iframe of the daemon's page
   and `?embed=vscode`. Everything works there except the microphone: VS Code webviews cannot use it
   (the Claude Code extension also records audio natively in the extension host, not in its
-  webview). So in the tab the voice button asks the extension to open the voice in the browser,
-  and links open in the browser. Voice inside VS Code needs native audio capture and playback with
-  echo cancellation, outside the webview (not built).
+  webview). So in the tab the voice uses the Mac's own microphone and speaker through the daemon
+  ("Mac audio", below), and links open in the browser.
 - Runs (`runner.ts`): one `ClaudeRun` per session that the daemon runs, with the person's own
   settings and login. A run with nothing to do for 15 minutes ends; the next message resumes the
   session. A session that another process holds (VS Code, a terminal) is read only in the page, and

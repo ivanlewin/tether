@@ -31,12 +31,15 @@ function post(path, body) {
 
 // hooks: onHeard(text) (the words that went to Claude Code), onSession(id) (a new session has its
 // id), onChange() (on and off), onNotice(text, isError).
-export async function startVoice({ cwd, session_id, title }, h) {
+// native: the Mac's microphone and speaker through the daemon (the VS Code tab, where the page
+// cannot use the microphone); otherwise WebRTC from this page.
+export async function startVoice({ cwd, session_id, title, native }, h) {
   if (v) return;
   hooks = h;
-  const me = (v = { session_id: session_id ?? null, meters: [], speaking: false, muted: false, caption: { who: null, text: "" } });
+  const me = (v = { session_id: session_id ?? null, native: !!native, meters: [], speaking: false, muted: false, level: 0, caption: { who: null, text: "" } });
   show("connecting");
   hooks.onChange?.();
+  if (native) return startNative(me, { cwd, session_id, title });
   try {
     me.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   } catch {
@@ -65,16 +68,33 @@ export async function startVoice({ cwd, session_id, title }, h) {
     if (v !== me) return post(`/talk/${j.talk_id}/close`);
     me.talkId = j.talk_id;
     await pc.setRemoteDescription({ type: "answer", sdp: j.sdp });
-    me.es = new EventSource(`/talk/${me.talkId}/events`);
-    me.es.onmessage = (m) => onTalk(me, JSON.parse(m.data));
-    // The daemon restarted or stopped: the voice cannot reach Claude Code any more, so it ends
-    // (GPT-Live itself would go on talking).
-    me.es.onerror = () => {
-      if (me.es.readyState === EventSource.CLOSED && v === me) finish("The voice ended: Tether restarted. Start it again.", true);
-    };
+    listen(me);
   } catch (e) {
     finish(e.message || String(e), true);
   }
+}
+
+async function startNative(me, { cwd, session_id, title }) {
+  try {
+    const r = await post("/talk", { native: true, cwd, session_id: session_id ?? undefined, title, voice: chosenVoice() ?? undefined });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.message || `The daemon returned ${r.status}.`);
+    if (v !== me) return post(`/talk/${j.talk_id}/close`);
+    me.talkId = j.talk_id;
+    listen(me);
+  } catch (e) {
+    finish(e.message || String(e), true);
+  }
+}
+
+function listen(me) {
+  me.es = new EventSource(`/talk/${me.talkId}/events`);
+  me.es.onmessage = (m) => onTalk(me, JSON.parse(m.data));
+  // The daemon restarted or stopped: the voice cannot reach Claude Code any more, so it ends
+  // (GPT-Live itself would go on talking).
+  me.es.onerror = () => {
+    if (me.es.readyState === EventSource.CLOSED && v === me) finish("The voice ended: Tether restarted. Start it again.", true);
+  };
 }
 
 export function stopVoice() {
@@ -82,9 +102,11 @@ export function stopVoice() {
 }
 
 export function toggleMute() {
-  if (!v?.mic) return;
+  if (!v?.mic && !v?.native) return;
+  if (v.native && !v.talkId) return;
   v.muted = !v.muted;
-  v.mic.getAudioTracks().forEach((t) => (t.enabled = !v.muted));
+  if (v.native) post(`/talk/${v.talkId}/mute`, { muted: v.muted });
+  else v.mic.getAudioTracks().forEach((t) => (t.enabled = !v.muted));
   $("mute").setAttribute("aria-pressed", String(v.muted));
   show(v.muted ? "muted" : v.speaking ? "speaking" : "listening");
 }
@@ -161,6 +183,19 @@ function onLive(me, e) {
 function onTalk(me, w) {
   if (v !== me) return;
   switch (w.type) {
+    // Mac audio: the daemon sends what WebRTC's data channel and meters give the page.
+    case "audio":
+      if (!me.muted) show("listening");
+      break;
+    case "caption":
+      onLive(me, { type: w.who === "you" ? "session.input_transcript.delta" : "session.output_transcript.delta", delta: w.delta });
+      break;
+    case "level": {
+      const level = Math.min(1, (me.speaking ? w.out : me.muted ? 0 : w.mic) * 6);
+      me.level = me.level * 0.5 + level * 0.5;
+      $("orb").style.setProperty("--level", me.level.toFixed(3));
+      break;
+    }
     case "heard":
       hooks.onHeard?.(w.text);
       break;

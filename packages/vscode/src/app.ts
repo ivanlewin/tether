@@ -1,6 +1,6 @@
-// The Tether web app (the daemon's page at /) in an editor tab. Everything works there except the
-// microphone: VS Code webviews cannot use it, so the voice opens in the browser. See ../../DESIGN.md,
-// "Web app".
+// The Tether web app (the daemon's page at /) in an editor tab. VS Code webviews cannot use the
+// microphone, so there the voice uses the Mac's own through the daemon (macaudio.ts). See
+// ../../DESIGN.md, "Web app".
 import * as vscode from "vscode";
 import { daemonUrl } from "./sessions";
 
@@ -33,13 +33,6 @@ export function openApp(target: { session?: string; cwd?: string } = {}) {
   panel.webview.onDidReceiveMessage((m) => {
     // A link in the page.
     if (m?.type === "open" && typeof m.url === "string" && /^https?:\/\//.test(m.url)) void vscode.env.openExternal(vscode.Uri.parse(m.url));
-    // The voice button in the page: the voice runs in the browser.
-    if (m?.type === "voice") {
-      const q = new URLSearchParams({ voice: "1" });
-      if (typeof m.session === "string") q.set("session", m.session);
-      else if (typeof m.cwd === "string") q.set("cwd", m.cwd);
-      void vscode.env.openExternal(vscode.Uri.parse(`${daemonUrl()}/?${q}`));
-    }
   });
 }
 

@@ -90,20 +90,22 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
           throw e;
         }
         if (url.pathname === "/talk") {
-          if (typeof body.sdp !== "string" || typeof body.cwd !== "string") return send(400, { error: "bad_request", message: "sdp and cwd are required." });
+          // native: the Mac's microphone and speaker (the VS Code tab), instead of the page's WebRTC.
+          if ((typeof body.sdp !== "string" && body.native !== true) || typeof body.cwd !== "string") return send(400, { error: "bad_request", message: "cwd, and sdp or native, are required." });
           try {
             const talk = new Talk({ cwd: body.cwd, session_id: typeof body.session_id === "string" ? body.session_id : undefined, title: typeof body.title === "string" ? body.title : undefined, voice: typeof body.voice === "string" ? body.voice : undefined });
-            return send(200, await talk.start(body.sdp));
+            return send(200, await talk.start(body.native === true ? null : body.sdp));
           } catch (e) {
             const code = e instanceof LiveError ? e.code : "talk_failed";
             return send(code === "no_key" ? 409 : 502, { error: code, message: e instanceof Error ? e.message : String(e) });
           }
         }
         // Answers and Stop go to the session (web.ts); the voice only ends here.
-        const t = url.pathname.match(/^\/talk\/([0-9a-f-]{36})\/close$/);
+        const t = url.pathname.match(/^\/talk\/([0-9a-f-]{36})\/(close|mute)$/);
         if (t) {
           const talk = getTalk(t[1]);
           if (!talk) return send(404, { error: "not_found" });
+          if (t[2] === "mute") return send(200, { ok: talk.mute(body.muted === true) });
           talk.end("The person ended the conversation.");
           return send(200, { ok: true });
         }

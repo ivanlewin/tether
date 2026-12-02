@@ -58,7 +58,31 @@ export class Sideband {
   }
 
   async attach(session_id: string) {
-    const ws = new WebSocket(`wss://api.openai.com/v1/live/sessions/${encodeURIComponent(session_id)}/attach`, {
+    await this.connect(`wss://api.openai.com/v1/live/sessions/${encodeURIComponent(session_id)}/attach`);
+  }
+
+  // The primary connection, for audio over the WebSocket (no WebRTC: the Mac's own microphone and
+  // speaker, see macaudio.ts). It starts the session and returns its id.
+  async start(session: Record<string, unknown>): Promise<string> {
+    const started = new Promise<string>((ok, fail) => {
+      this.onStarted = ok;
+      this.onStartFailed = fail;
+    });
+    await this.connect("wss://api.openai.com/v1/live/sessions");
+    this.send("session.start", { session });
+    return Promise.race([started, new Promise<string>((_, b) => setTimeout(() => b(new LiveError("openai_error", "GPT-Live did not start in time.")), TIMEOUT_MS))]);
+  }
+
+  // Raw PCM16LE mono 24 kHz, base64. No event id: audio is not acknowledged.
+  audio(base64: string) {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ type: "session.input_audio.append", audio: base64 }));
+  }
+
+  private onStarted: ((id: string) => void) | null = null;
+  private onStartFailed: ((e: Error) => void) | null = null;
+
+  private async connect(url: string) {
+    const ws = new WebSocket(url, {
       headers: { authorization: `Bearer ${await key()}` },
     } as any);
     this.ws = ws;
@@ -72,6 +96,13 @@ export class Sideband {
       } catch {
         return;
       }
+      if (e.type === "session.started" && this.onStarted) {
+        this.onStarted(e.session?.id);
+        this.onStarted = this.onStartFailed = null;
+      } else if (e.type === "error" && this.onStartFailed) {
+        this.onStartFailed(new LiveError("openai_error", `GPT-Live: ${e.error?.message ?? "error"}`));
+        this.onStarted = this.onStartFailed = null;
+      }
       // Attaching replays the last 3 seconds.
       if (e.event_id) {
         if (this.seen.has(e.event_id)) return;
@@ -81,6 +112,8 @@ export class Sideband {
     };
     ws.onerror = () => {};
     ws.onclose = (ev) => {
+      this.onStartFailed?.(new LiveError("openai_error", `GPT-Live closed the connection: ${ev.reason || ev.code}`));
+      this.onStarted = this.onStartFailed = null;
       if (this.closed) return;
       this.closed = true;
       this.onClose(ev.reason || `closed (${ev.code})`);

@@ -16,6 +16,7 @@ import type { Ask, ClaudeEvent } from "./claude.ts";
 import { createWebrtcSession, Sideband, clip, type LiveEvent } from "./gptlive.ts";
 import { send, subscribe, stateOf, interrupt, answer, heldBy } from "./runner.ts";
 import { VOICE_MARK } from "./transcript.ts";
+import { MacAudio } from "./macaudio.ts";
 
 const LIVE_MODEL = process.env.TETHER_LIVE_MODEL ?? "gpt-live-1.1";
 // The voices that GPT-Live accepts (tested 2026-12-02; others answer "Voice session access denied").
@@ -61,6 +62,8 @@ export class Talk {
   private progressAt = 0;
   private progressTimer: NodeJS.Timeout | null = null;
   private history: Wire[] = [];
+  // The Mac's microphone and speaker, when the page cannot use its own (the VS Code tab).
+  private mac: MacAudio | null = null;
   private seq = 0;
   private clients = new Set<ServerResponse>();
   private ended = false;
@@ -79,7 +82,9 @@ export class Talk {
     );
   }
 
-  async start(sdp: string): Promise<{ talk_id: string; live_id: string; sdp: string }> {
+  // With an SDP offer: WebRTC from the browser, which has the microphone. Without one (null): the
+  // Mac's own microphone and speaker through tether-audio, over GPT-Live's WebSocket (macaudio.ts).
+  async start(sdp: string | null): Promise<{ talk_id: string; live_id: string; sdp?: string }> {
     const { cwd } = this.target;
     const resume = this.session_id;
     if (resume) {
@@ -114,22 +119,34 @@ When a result of your work arrives:
 
 You may answer small talk and questions about this conversation directly. Keep every turn short: the person can interrupt you at any time.`;
 
-    const created = await createWebrtcSession(
-      {
-        model: LIVE_MODEL,
-        instructions,
-        audio: { output: { voice: VOICES.includes(this.target.voice ?? "") ? this.target.voice : DEFAULT_VOICE } },
-        delegation: { type: "client" },
-      },
-      sdp,
-    );
-    this.live_id = created.id;
-    talks.set(this.id, this);
-    await this.sideband.attach(created.id);
+    const voice = VOICES.includes(this.target.voice ?? "") ? this.target.voice! : DEFAULT_VOICE;
+    const session = { model: LIVE_MODEL, instructions, delegation: { type: "client" } };
+    let answer: string | undefined;
+    if (sdp) {
+      const created = await createWebrtcSession({ ...session, audio: { output: { voice } } }, sdp);
+      this.live_id = created.id;
+      answer = created.sdp;
+      talks.set(this.id, this);
+      await this.sideband.attach(created.id);
+    } else {
+      this.live_id = await this.sideband.start({ ...session, audio: { format: { type: "audio/pcm", rate: 24000 }, output: { voice } } });
+      talks.set(this.id, this);
+      try {
+        this.mac = new MacAudio({
+          onMic: (b) => this.sideband.audio(b),
+          onReady: () => this.emit({ type: "audio", state: "ready" }),
+          onLevel: (mic, out) => this.broadcast({ type: "level", mic, out }),
+          onEnd: (why) => this.end(why ?? "The audio stopped."),
+        });
+      } catch (e) {
+        this.end(e instanceof Error ? e.message : String(e));
+        throw e;
+      }
+    }
     if (resume) this.watch(resume);
-    this.log(`started in ${cwd} (voice ${VOICES.includes(this.target.voice ?? "") ? this.target.voice : DEFAULT_VOICE})`);
+    this.log(`started in ${cwd} (voice ${voice}, ${sdp ? "WebRTC" : "Mac audio"})`);
     this.emit({ type: "started", cwd, project, session_id: resume, live_model: LIVE_MODEL });
-    return { talk_id: this.id, live_id: created.id, sdp: created.sdp };
+    return { talk_id: this.id, live_id: this.live_id!, sdp: answer };
   }
 
   // --- GPT-Live ----------------------------------------------------------------------------------
@@ -139,6 +156,14 @@ You may answer small talk and questions about this conversation directly. Keep e
       case "session.input_transcript.delta":
         this.input.push({ text: e.delta ?? "", start_ms: e.start_ms ?? 0, end_ms: e.end_ms ?? 0 });
         if (this.input.length > 2000) this.input.splice(0, 1000);
+        // With WebRTC the page reads the captions from its data channel; with Mac audio, from here.
+        if (this.mac) this.broadcast({ type: "caption", who: "you", delta: e.delta ?? "" });
+        break;
+      case "session.output_transcript.delta":
+        if (this.mac) this.broadcast({ type: "caption", who: "voice", delta: e.delta ?? "" });
+        break;
+      case "session.output_audio.delta":
+        if (this.mac && e.delta) this.mac.play(Buffer.from(e.delta, "base64"));
         break;
       case "session.delegation.created":
         if (e.delegation?.target === "client") {
@@ -288,6 +313,19 @@ You may answer small talk and questions about this conversation directly. Keep e
     res.on("close", () => this.clients.delete(res));
   }
 
+  // Mac audio only: the microphone on or off (GPT-Live then hears silence).
+  mute(on: boolean): boolean {
+    if (!this.mac) return false;
+    this.sideband.send(on ? "session.input_audio.mute" : "session.input_audio.unmute");
+    return true;
+  }
+
+  // Live state that a page needs only while it is open (levels, captions): not kept for replay.
+  private broadcast(e: { type: string; [k: string]: unknown }) {
+    const line = `data: ${JSON.stringify({ seq: 0, ...e })}\n\n`;
+    for (const c of this.clients) c.write(line);
+  }
+
   private emit(e: { type: string; [k: string]: unknown }) {
     const w: Wire = { seq: ++this.seq, ...e };
     this.history.push(w);
@@ -299,6 +337,7 @@ You may answer small talk and questions about this conversation directly. Keep e
     if (this.ended) return;
     this.ended = true;
     this.sideband.close();
+    this.mac?.close();
     // The run stays: a running turn finishes, and the person can go on by text.
     this.unwatch?.();
     this.emit({ type: "ended", reason, session_id: this.session_id });
