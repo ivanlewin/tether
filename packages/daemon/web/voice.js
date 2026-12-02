@@ -53,6 +53,11 @@ export async function startVoice({ cwd, session_id, title }, h) {
     await pc.setRemoteDescription({ type: "answer", sdp: j.sdp });
     me.es = new EventSource(`/talk/${me.talkId}/events`);
     me.es.onmessage = (m) => onTalk(me, JSON.parse(m.data));
+    // The daemon restarted or stopped: the voice cannot reach Claude Code any more, so it ends
+    // (GPT-Live itself would go on talking).
+    me.es.onerror = () => {
+      if (me.es.readyState === EventSource.CLOSED && v === me) finish("The voice ended: Tether restarted. Start it again.", true);
+    };
   } catch (e) {
     finish(e.message || String(e), true);
   }

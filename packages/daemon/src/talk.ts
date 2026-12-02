@@ -125,6 +125,7 @@ You may answer small talk and questions about this conversation directly. Keep e
     talks.set(this.id, this);
     await this.sideband.attach(created.id);
     if (resume) this.watch(resume);
+    this.log(`started in ${cwd}`);
     this.emit({ type: "started", cwd, project, session_id: resume, live_model: LIVE_MODEL });
     return { talk_id: this.id, live_id: created.id, sdp: created.sdp };
   }
@@ -167,6 +168,7 @@ You may answer small talk and questions about this conversation directly. Keep e
       return;
     }
     this.emit({ type: "heard", text });
+    this.log(`heard: ${clip(text, 200)}`);
 
     const id = this.session_id;
     const state = id ? stateOf(id) : null;
@@ -187,6 +189,7 @@ You may answer small talk and questions about this conversation directly. Keep e
         this.emit({ type: "session", session_id: sid });
       }
     } catch (e) {
+      this.log(`send failed: ${e instanceof Error ? e.message : String(e)}`);
       this.sideband.commentary(`You could not start that work: ${e instanceof Error ? e.message : String(e)}`, delegation_id);
       return;
     }
@@ -238,6 +241,7 @@ You may answer small talk and questions about this conversation directly. Keep e
         if (!this.answeredByVoice.delete(e.id)) this.sideband.thinking(e.allowed ? "They answered on screen. You continue." : "The person denied it on screen.", d);
         break;
       case "done":
+        this.log(`done (${e.ok ? "ok" : e.error}): ${clip(e.text, 120)}`);
         this.progress = [];
         if (this.stopping && !e.ok) break;
         this.sideband.commentary(
@@ -271,6 +275,10 @@ You may answer small talk and questions about this conversation directly. Keep e
 
   // --- The page ----------------------------------------------------------------------------------
 
+  private log(line: string) {
+    console.log(`talk ${this.id.slice(0, 8)} ${this.session_id?.slice(0, 8) ?? "new"}: ${line.replace(/\s+/g, " ")}`);
+  }
+
   subscribe(res: ServerResponse, after = 0) {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
     for (const w of this.history) if (w.seq > after) res.write(sse(w));
@@ -292,6 +300,7 @@ You may answer small talk and questions about this conversation directly. Keep e
     // The run stays: a running turn finishes, and the person can go on by text.
     this.unwatch?.();
     this.emit({ type: "ended", reason, session_id: this.session_id });
+    this.log(`ended: ${reason}`);
     setTimeout(() => {
       for (const c of this.clients) c.end();
       talks.delete(this.id);
