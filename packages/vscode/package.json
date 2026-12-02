@@ -44,10 +44,6 @@
         "icon": "$(comment-discussion)"
       },
       {
-        "command": "tether.openSessionInApp",
-        "title": "Open in Tether tab"
-      },
-      {
         "command": "tether.search",
         "title": "Search sessions",
         "category": "Tether"
@@ -57,12 +53,6 @@
         "title": "New session",
         "category": "Tether",
         "icon": "$(add)"
-      },
-      {
-        "command": "tether.voice",
-        "title": "Talk to Claude Code",
-        "category": "Tether",
-        "icon": "$(mic)"
       },
       {
         "command": "tether.refresh",
@@ -88,11 +78,7 @@
       },
       {
         "command": "tether.openSessionInNewWindow",
-        "title": "Open in new window"
-      },
-      {
-        "command": "tether.voiceSession",
-        "title": "Continue by voice"
+        "title": "Open in Claude Code, new window"
       },
       {
         "command": "tether.renameSession",
@@ -133,6 +119,10 @@
       {
         "command": "tether.newSessionHere",
         "title": "New session here"
+      },
+      {
+        "command": "tether.openSessionInClaude",
+        "title": "Open in Claude Code"
       }
     ],
     "menus": {
@@ -141,11 +131,6 @@
           "command": "tether.openApp",
           "when": "view == tether.sessions",
           "group": "navigation@-2"
-        },
-        {
-          "command": "tether.voice",
-          "when": "view == tether.sessions",
-          "group": "navigation@-1"
         },
         {
           "command": "tether.refreshUsage",
@@ -175,39 +160,14 @@
           "when": "webviewId == 'tether.sessions' && webviewSection == 'session'"
         },
         {
-          "command": "tether.openSessionInNewWindow",
+          "command": "tether.openSessionInClaude",
           "group": "1_open@2",
           "when": "webviewId == 'tether.sessions' && webviewSection == 'session'"
         },
         {
-          "command": "tether.openSessionInApp",
+          "command": "tether.openSessionInNewWindow",
           "group": "1_open@3",
           "when": "webviewId == 'tether.sessions' && webviewSection == 'session'"
-        },
-        {
-          "command": "tether.voiceSession",
-          "group": "1_open@4",
-          "when": "webviewId == 'tether.sessions' && webviewSection == 'session'"
-        },
-        {
-          "command": "tether.renameSession",
-          "group": "2_edit@0",
-          "when": "webviewId == 'tether.sessions' && webviewSection == 'session'"
-        },
-        {
-          "command": "tether.moveSession",
-          "group": "2_edit@1",
-          "when": "webviewId == 'tether.sessions' && webviewSection == 'session'"
-        },
-        {
-          "command": "tether.archiveSession",
-          "group": "2_edit@2",
-          "when": "webviewId == 'tether.sessions' && webviewSection == 'session' && !archived"
-        },
-        {
-          "command": "tether.unarchiveSession",
-          "group": "2_edit@2",
-          "when": "webviewId == 'tether.sessions' && webviewSection == 'session' && archived"
         },
         {
           "command": "tether.copySessionId",
@@ -290,11 +250,7 @@
           "when": "false"
         },
         {
-          "command": "tether.voiceSession",
-          "when": "false"
-        },
-        {
-          "command": "tether.openSessionInApp",
+          "command": "tether.openSessionInClaude",
           "when": "false"
         }
       ]

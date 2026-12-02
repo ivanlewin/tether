@@ -267,8 +267,10 @@ the first client of phase 2.
   session_id?, text}` (send a message; without `session_id` it starts a new session and returns its
   id), `POST /sessions/:id/interrupt`, `POST /sessions/:id/answer {ask_id, allow, text?, answers?}`.
   POSTs need `x-tether: 1`, as all writes.
-- In VS Code (2026-12-02): "Open Tether" (sidebar title, command palette) and "Open in Tether tab"
-  (session menu) show the web app in an editor tab: a webview with an iframe of the daemon's page
+- In VS Code (2026-12-02): a click on a session in the sidebar opens it in the Tether tab ("Open";
+  "Open in Claude Code" is in the session menu). "+" and "New session here" open the tab on a new
+  session in that folder; "Open Tether" in the sidebar title opens the tab. Rename, Move and
+  Archive are buttons on the row on hover, not menu items. The tab shows the web app: a webview with an iframe of the daemon's page
   and `?embed=vscode`. Everything works there except the microphone: VS Code webviews cannot use it
   (the Claude Code extension also records audio natively in the extension host, not in its
   webview). So in the tab the voice button asks the extension to open the voice in the browser,

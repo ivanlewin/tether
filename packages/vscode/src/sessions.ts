@@ -113,13 +113,6 @@ export async function openSession(context: vscode.ExtensionContext, s: Session, 
 
 // A new Claude Code session in a folder: here when this window has the folder, else in a new
 // window for it (picked up by consumePending there).
-export async function newSession(context: vscode.ExtensionContext, cwd?: string) {
-  if (!cwd || workspaceContains(cwd)) return openInClaude();
-  const pending: Pending = { cwd, at: Date.now() };
-  await context.globalState.update(PENDING_KEY, pending);
-  await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(cwd), { forceNewWindow: true });
-}
-
 export async function consumePending(context: vscode.ExtensionContext) {
   const p = context.globalState.get<Pending>(PENDING_KEY);
   if (!p || Date.now() - p.at > PENDING_TTL_MS || !workspaceContains(p.cwd)) return;

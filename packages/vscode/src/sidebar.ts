@@ -19,6 +19,8 @@ type FromWebview =
   | { type: "query"; seq: number; query: string }
   | { type: "open"; id: string }
   | { type: "rename"; id: string }
+  // A hover button on a session row.
+  | { type: "act"; act: "rename" | "move" | "archive" | "unarchive"; id: string }
   | Toggle
   | { type: "reorder"; order: string[] }
   | { type: "installAgent" };
@@ -108,6 +110,11 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       case "rename":
         await vscode.commands.executeCommand("tether.renameSession", { sessionId: m.id });
         break;
+      case "act": {
+        const command = { rename: "tether.renameSession", move: "tether.moveSession", archive: "tether.archiveSession", unarchive: "tether.unarchiveSession" }[m.act];
+        if (command) await vscode.commands.executeCommand(command, { sessionId: m.id });
+        break;
+      }
       case "toggle":
         await this.saveToggle(m);
         break;
@@ -281,6 +288,14 @@ function html(nonce: string): string {
   .top { display: flex; align-items: baseline; gap: 8px; }
   .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .age { flex: none; font-size: 11px; color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; }
+  /* Rename, Move and Archive: buttons on the row while the pointer is on it (or it has focus). */
+  .acts { display: none; flex: none; gap: 2px; margin: -3px -4px -3px 0; align-self: center; }
+  li:hover .acts, li:focus-within .acts { display: flex; }
+  li:hover .age, li:focus-within .age { display: none; }
+  .acts button { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--vscode-icon-foreground, var(--vscode-foreground)); cursor: pointer; display: grid; place-items: center; }
+  .acts button:hover { background: var(--vscode-toolbar-hoverBackground); }
+  .acts button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+  .acts svg { width: 14px; height: 14px; }
   .meta { font-size: 11px; color: var(--vscode-descriptionForeground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
   .hit { font-size: 12px; margin-top: 4px; opacity: .85; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .who { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--vscode-descriptionForeground); margin-right: 4px; }
@@ -330,9 +345,22 @@ function html(nonce: string): string {
     folder: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1.5 4.5v8h13v-7H7.5l-1.5-2h-4.5z"/></svg>',
   };
 
+  const ACT = {
+    rename: ["Rename", '<path d="M10.5 2.5l3 3L6 13H3v-3z"/>'],
+    move: ["Move to another folder", '<path d="M1.5 4.5v8h13v-7H7.5l-1.5-2h-4.5z"/><path d="M6 9h5M9 7l2 2-2 2"/>'],
+    archive: ["Archive", '<rect x="1.5" y="2.5" width="13" height="3" rx=".5"/><path d="M2.5 5.5v8h11v-8M6.5 8.5h3"/>'],
+    unarchive: ["Unarchive", '<rect x="1.5" y="2.5" width="13" height="3" rx=".5"/><path d="M2.5 5.5v8h11v-8M8 12.5v-4M6 10.5l2-2 2 2"/>'],
+  };
+  function actsHtml(r) {
+    return '<span class="acts">' + ["rename", "move", r.archived ? "unarchive" : "archive"].map(a =>
+      '<button data-act="' + a + '" title="' + ACT[a][0] + '" aria-label="' + ACT[a][0] + '">' +
+        '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round">' + ACT[a][1] + '</svg></button>').join("") +
+    '</span>';
+  }
+
   function rowHtml(r) {
     return '<li role="option" data-id="' + esc(r.id) + '"' + ctx({ webviewSection: "session", sessionId: r.id, archived: r.archived }) + ' title="' + esc(r.title) + '">' +
-      '<div class="top"><span class="title">' + esc(r.title) + '</span><span class="age">' + esc(r.age) + '</span></div>' +
+      '<div class="top"><span class="title">' + esc(r.title) + '</span><span class="age">' + esc(r.age) + '</span>' + actsHtml(r) + '</div>' +
       (r.meta ? '<div class="meta">' + esc(r.meta) + '</div>' : "") +
       r.hits.map(h => '<div class="hit"><span class="who">' + esc(h.who) + '</span>' + marks(h.snippet) + '</div>').join("") +
     '</li>';
@@ -414,7 +442,9 @@ function html(nonce: string): string {
       if (more.dataset.more) expanded.add(more.dataset.more); else expanded.delete(more.dataset.less);
       save(); render(); return;
     }
+    const act = e.target.closest("[data-act]");
     const li = e.target.closest("li[data-id]");
+    if (act && li) { vscode.postMessage({ type: "act", act: act.dataset.act, id: li.dataset.id }); return; }
     if (li) { sel = li.dataset.id; highlight(); open(sel); return; }
     if (query) return;
     const sh = e.target.closest(".sh");

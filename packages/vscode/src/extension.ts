@@ -4,14 +4,15 @@ import * as vscode from "vscode";
 import { SidebarProvider, type SortMode } from "./sidebar";
 import { UsageProvider } from "./usage";
 import { openApp, initApp } from "./app";
-import { consumePending, daemonUrl, openSession, newSession, moveSessionTo, renameSession, trashSession, setArchived, tilde, DaemonError, type Session, type Result } from "./sessions";
+import { consumePending, openSession, moveSessionTo, renameSession, trashSession, setArchived, tilde, DaemonError, type Session, type Result } from "./sessions";
 
 // What VS Code passes to a webview/context menu command: the element's data-vscode-context.
 type MenuContext = { sessionId?: string; groupKey?: string; subKey?: string; path?: string };
 
 export function activate(context: vscode.ExtensionContext) {
   initApp(context);
-  const sidebar = new SidebarProvider(context, (s) => void openSession(context, s));
+  // A click on a session opens it in the Tether tab (the web app), with text and voice.
+  const sidebar = new SidebarProvider(context, (s) => openApp({ session: s.id }));
   const usage = new UsageProvider(context);
   const sessionOf = (arg: MenuContext | undefined): Session | undefined =>
     arg?.sessionId ? sidebar.sessions.get(arg.sessionId) : undefined;
@@ -38,22 +39,17 @@ export function activate(context: vscode.ExtensionContext) {
       sidebar.focusSearch();
     }),
     vscode.commands.registerCommand("tether.sortGroups", () => pickSort(sidebar)),
-    cmd("tether.newSession", () => newSession(context)),
-    // The voice page runs in the browser: VS Code webviews cannot use the microphone.
-    cmd("tether.voice", () => openVoice(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath)),
-    cmd("tether.voiceSession", (arg) => {
-      const s = sessionOf(arg);
-      if (s?.cwd) return openVoice(s.cwd, s.id);
-    }),
-    cmd("tether.newSessionHere", (arg) => newSession(context, arg.path)),
-    // The web app in an editor tab (text, questions, the handoff; the voice opens in the browser).
+    // A new session starts in the Tether tab, in the folder of this window (or the group's folder).
+    cmd("tether.newSession", () => openApp({ cwd: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath })),
+    cmd("tether.newSessionHere", (arg) => openApp({ cwd: arg.path })),
+    // The web app in an editor tab (text, questions, voice, the handoff).
     cmd("tether.openApp", () => openApp()),
-    cmd("tether.openSessionInApp", (arg) => {
+
+    cmd("tether.openSession", (arg) => {
       const s = sessionOf(arg);
       if (s) openApp({ session: s.id });
     }),
-
-    cmd("tether.openSession", (arg) => {
+    cmd("tether.openSessionInClaude", (arg) => {
       const s = sessionOf(arg);
       if (s) return openSession(context, s, "here");
     }),
@@ -98,15 +94,6 @@ export function activate(context: vscode.ExtensionContext) {
 }
 
 export function deactivate() {}
-
-function openVoice(cwd?: string, session?: string) {
-  const q = new URLSearchParams();
-  if (cwd) q.set("cwd", cwd);
-  if (session) q.set("session", session);
-  q.set("voice", "1");
-  // The web app opens the session (or a new one in the folder) and starts the voice.
-  return vscode.env.openExternal(vscode.Uri.parse(`${daemonUrl()}/?${q}`));
-}
 
 async function pickSort(sidebar: SidebarProvider) {
   const items: (vscode.QuickPickItem & { mode: SortMode })[] = [
