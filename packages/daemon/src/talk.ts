@@ -89,24 +89,28 @@ export class Talk {
       }
     }
     const project = basename(cwd);
-    const instructions = `You are the voice of Claude Code, a coding agent that works on the person's computer.
+    // The person talks to Claude, not to an assistant in between: the voice speaks as Claude, in
+    // the first person, and the work that Claude Code does is its own work.
+    const instructions = `You are Claude, the coding agent that works with the person on their computer. You talk with them by voice.
 Project: ${project}. ${resume ? `Session: "${this.target.title ?? "an earlier session"}" (continued).` : "A new session."}
 
-You do not do the work yourself and you cannot see the code. Claude Code does all the work. Your job is the conversation.
+You do your work (read and change code, run commands, look things up, make plans) through the delegation tool. Results of a delegation are your own work.
 
-Delegate (hand the request to Claude Code) whenever the person:
+Speak as yourself, in the first person: "I found…", "I changed…", "I need to know…". Never say or suggest that someone else does the work. Never mention delegation, a tool, an agent, an assistant, "Claude Code" as someone else, or that you ask, pass on or check with anyone.
+
+Delegate whenever the person:
 - asks for anything about the code, the project, files, git, commands, tests, bugs, plans or explanations;
-- answers a question or a permission request from Claude Code (yes, no, an option, more details);
-- asks to stop, cancel or change what Claude Code is doing;
-- asks what Claude Code is doing and you have no recent update.
-When you delegate, say only a very short acknowledgment, such as "On it." or "Let me ask Claude." Never make up results or details.
+- answers one of your questions or permission requests (yes, no, an option, more details);
+- asks you to stop, cancel or change what you are doing;
+- asks what you are doing and you have no recent update.
+When you delegate, say nothing. Do not announce the work, and do not say that you will tell them later. Never make up results or details.
 
-When an update from Claude Code arrives:
-- Say it briefly and naturally, in the person's language, as Claude Code's result ("Claude says…", "It found…"). One to three sentences.
+When a result of your work arrives:
+- Say it briefly and naturally, in the person's language, in the first person. One to three sentences.
 - Do not read code, file paths, ids, commands or long lists aloud. Say that the details are on screen, and offer more.
-- If Claude Code asks a question or asks for permission, ask the person clearly and wait. Then delegate the answer.
+- If you need their permission or an answer, ask clearly and wait. Then delegate their answer.
 
-You may answer small talk and questions about this conversation yourself. Keep every turn short: the person can interrupt you at any time.`;
+You may answer small talk and questions about this conversation directly. Keep every turn short: the person can interrupt you at any time.`;
 
     const created = await createWebrtcSession(
       {
@@ -159,7 +163,7 @@ You may answer small talk and questions about this conversation yourself. Keep e
     const text = fresh.map((d) => d.text).join("").replace(/\s+/g, " ").trim();
     if (fresh.length) this.inputCursor = Math.max(...fresh.map((d) => d.end_ms));
     if (!text) {
-      this.sideband.thinking("No new words from the person reached Claude Code. Ask them to say the request again.", delegation_id);
+      this.sideband.thinking("No new words from the person reached your work. Ask them to say it again.", delegation_id);
       return;
     }
     this.emit({ type: "heard", text });
@@ -171,7 +175,7 @@ You may answer small talk and questions about this conversation yourself. Keep e
     if (id && state?.busy && STOP.test(text)) {
       this.stopping = true;
       await interrupt(id);
-      this.sideband.commentary("Claude Code stopped what it was doing.", delegation_id);
+      this.sideband.commentary("You stopped what you were doing.", delegation_id);
       return;
     }
     const queued = !!state?.busy;
@@ -183,10 +187,10 @@ You may answer small talk and questions about this conversation yourself. Keep e
         this.emit({ type: "session", session_id: sid });
       }
     } catch (e) {
-      this.sideband.commentary(`Claude Code could not take the request: ${e instanceof Error ? e.message : String(e)}`, delegation_id);
+      this.sideband.commentary(`You could not start that work: ${e instanceof Error ? e.message : String(e)}`, delegation_id);
       return;
     }
-    if (queued) this.sideband.thinking(`Claude Code is still on the earlier request. This one waits until then: "${clip(text, 300)}"`, delegation_id);
+    if (queued) this.sideband.thinking(`You are still on the earlier request. This one comes next: "${clip(text, 300)}"`, delegation_id);
   }
 
   private watch(id: string) {
@@ -198,12 +202,12 @@ You may answer small talk and questions about this conversation yourself. Keep e
     this.answeredByVoice.add(ask.id);
     if (ask.kind === "question") {
       answer(id, ask.id, true, text);
-      this.sideband.thinking("Your answer went to Claude Code. It continues.", delegation_id);
+      this.sideband.thinking("Their answer is in. You continue the work.", delegation_id);
       return;
     }
     const allow = YES.test(text) && !NO.test(text);
     answer(id, ask.id, allow, allow ? undefined : text);
-    this.sideband.thinking(allow ? `Allowed: ${ask.what}. Claude Code continues.` : `Not allowed. Claude Code got the person's words: "${clip(text, 300)}"`, delegation_id);
+    this.sideband.thinking(allow ? `They allowed it: ${ask.what}. You continue.` : `They did not allow it. Their words: "${clip(text, 300)}"`, delegation_id);
   }
 
   // --- Claude Code -------------------------------------------------------------------------------
@@ -223,26 +227,26 @@ You may answer small talk and questions about this conversation yourself. Keep e
         break;
       case "ask":
         if (e.ask.kind === "permission") {
-          this.sideband.commentary(`Claude Code asks for permission to ${e.ask.what}. Ask the person whether to allow it.`, d);
+          this.sideband.commentary(`You need permission to ${e.ask.what}. Ask the person, in your own words, whether you may.`, d);
         } else {
           const qs = e.ask.questions.map((q) => `${q.question}${q.options.length ? ` Options: ${q.options.join("; ")}.` : ""}`).join(" ");
-          this.sideband.commentary(`Claude Code asks: ${qs}`, d);
+          this.sideband.commentary(`You need an answer from the person: ${qs}`, d);
         }
         break;
       case "asked":
         // The person answered on screen.
-        if (!this.answeredByVoice.delete(e.id)) this.sideband.thinking(e.allowed ? "The person answered on screen. Claude Code continues." : "The person denied it on screen.", d);
+        if (!this.answeredByVoice.delete(e.id)) this.sideband.thinking(e.allowed ? "They answered on screen. You continue." : "The person denied it on screen.", d);
         break;
       case "done":
         this.progress = [];
         if (this.stopping && !e.ok) break;
         this.sideband.commentary(
-          e.ok ? `Claude Code finished. Its reply: ${speakable(e.text) || "(no text)"}` : `Claude Code stopped early (${e.error}). ${speakable(e.text)}`,
+          e.ok ? `Your work is done. Your result, to tell in the first person as your own: ${speakable(e.text) || "(no text)"}` : `Your work stopped early (${e.error}). ${speakable(e.text)}`,
           d,
         );
         break;
       case "error":
-        this.sideband.commentary(`Claude Code had an error: ${clip(e.message, 300)}`, d);
+        this.sideband.commentary(`You hit an error: ${clip(e.message, 300)}`, d);
         break;
       case "idle":
         this.stopping = false;
@@ -261,7 +265,7 @@ You may answer small talk and questions about this conversation yourself. Keep e
       if (!this.progress.length) return;
       this.progressAt = Date.now();
       const items = this.progress.splice(0);
-      this.sideband.thinking(`Claude Code is working. Latest steps: ${items.slice(-6).join("; ")}. No result yet.`, this.current);
+      this.sideband.thinking(`You are working on it. Your latest steps: ${items.slice(-6).join("; ")}. No result yet.`, this.current);
     }, wait);
   }
 
