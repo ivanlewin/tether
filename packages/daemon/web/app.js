@@ -1331,12 +1331,17 @@ if (EMBED === "vscode") {
   // VS Code's shortcuts (Cmd B, Cmd P, Cmd Shift P, Ctrl Tab, F1…): the keys stop in this frame, so
   // the page gives them to the tab (vscode/src/app.ts), which presses them again where VS Code
   // listens. Keys that edit text or move in it stay here.
-  const KEEP = new Set(["c", "v", "x", "a", "z", "y", "f", "g", "arrowleft", "arrowright", "arrowup", "arrowdown", "backspace", "delete", "home", "end", "pageup", "pagedown", "enter", "escape", "meta", "control", "shift", "alt"]);
+  const KEEP = new Set(["c", "v", "x", "a", "z", "y", "arrowleft", "arrowright", "arrowup", "arrowdown", "backspace", "delete", "home", "end", "pageup", "pagedown", "enter", "escape", "meta", "control", "shift", "alt"]);
   document.addEventListener("keydown", (e) => {
     if (e.defaultPrevented || e.isComposing) return;
     const fkey = /^F\d{1,2}$/.test(e.key);
     if (!fkey && !(e.metaKey || e.ctrlKey)) return;
-    if (!fkey && KEEP.has(e.key.toLowerCase())) return;
+    const k = e.key.toLowerCase();
+    if (!fkey && KEEP.has(k)) return;
+    // The page's own: Cmd F (find in the conversation), and Cmd G while its find bar is open.
+    // Cmd Shift F (VS Code's search) and the rest go to VS Code.
+    if (k === "f" && !e.shiftKey && !e.altKey) return;
+    if (k === "g" && !$("find").hidden) return;
     e.preventDefault();
     parent.postMessage({ type: "key", key: e.key, code: e.code, keyCode: e.keyCode, shiftKey: e.shiftKey, altKey: e.altKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, repeat: e.repeat }, "*");
   });
