@@ -858,6 +858,24 @@ text.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
 });
 
+// Type to write: a key that types a character, pressed outside a text field (after a click in the
+// conversation, for example), goes to the message box. "Dead" is the first key of an accent (´ a).
+document.addEventListener("keydown", (e) => {
+  if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+  if (e.key.length !== 1 && e.key !== "Dead") return;
+  const t = e.target;
+  if (t.closest?.("input, textarea, select, [contenteditable=''], [contenteditable=true]")) return;
+  // Space and Enter keep their work on a button, a link or a fold.
+  if ((e.key === " ") && t.closest?.("button, a, summary, [role=button]")) return;
+  if ($("composer").hidden || text.disabled) return;
+  // M mutes the voice while it is on (see the voice section).
+  if (voiceOn() && (e.key === "m" || e.key === "M")) return;
+  if (document.querySelector(".lightbox")) return;
+  text.focus();
+  const end = text.value.length;
+  text.setSelectionRange(end, end);
+});
+
 // --- completion ----------------------------------------------------------------------------------
 // As in Claude Code: "/" at the start for commands and skills, "@" for the files and folders of the
 // session's folder (Claude Code attaches the file), and "~/", "./" or "/…" for any path. The daemon
