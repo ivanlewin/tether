@@ -419,3 +419,15 @@ body.answering .qcard.open-q { display: none; }
 .pop button:hover, .pop button:focus-visible { background: var(--hover); outline: none; }
 .pop button.danger { color: var(--err); }
 .pop .sep { height: 1px; background: var(--line); margin: 4px 6px; }
+
+/* Code blocks: a Copy button at the top right, on hover (always on touch screens). */
+.codebox { position: relative; }
+.md .codebox { margin: 0 0 0.75em; }
+.md .codebox:last-child { margin-bottom: 0; }
+.codebox > pre { margin: 0 !important; }
+.codebox .copy { position: absolute; top: 5px; right: 5px; width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--muted); display: grid; place-items: center; cursor: pointer; padding: 0; opacity: 0; transition: opacity 0.12s; }
+.codebox .copy svg { width: 14px; height: 14px; }
+.codebox:hover .copy, .codebox .copy:focus-visible, .codebox .copy.done { opacity: 1; }
+.codebox .copy:hover { color: var(--fg); }
+.codebox .copy.done { color: var(--ok); }
+@media (hover: none) { .codebox .copy { opacity: 1; } }

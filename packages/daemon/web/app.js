@@ -1,5 +1,5 @@
 // Tether web app: Claude Code sessions in the browser. See DESIGN.md, "Web app".
-import { markdown } from "/web/md.js";
+import { markdown, codeBlock } from "/web/md.js";
 import { startVoice, stopVoice, voiceOn, voiceSession, toggleMute, chosenVoice, chooseVoice } from "/web/voice.js";
 
 const $ = (id) => document.getElementById(id);
@@ -640,7 +640,7 @@ function fill(det, it) {
     const r = it.result;
     if (r) {
       body.appendChild(el("div", "label", r.error ? "Error" : "Result"));
-      if (r.text) body.appendChild(el("pre", null, r.text));
+      if (r.text) body.appendChild(codeBlock(r.text));
       if (r.images) body.appendChild(el("div", "cut", `${r.images} image${r.images > 1 ? "s" : ""}`));
       if (!r.text && !r.images) body.appendChild(el("div", "cut", "(no output)"));
       if (r.truncated) body.appendChild(el("div", "cut", "The result is cut here."));
@@ -678,10 +678,10 @@ function toolLine(it) {
 function toolInput(it) {
   const i = it.input || {};
   const out = [];
-  const code = (text) => el("pre", null, text);
+  const code = (text, copy) => codeBlock(text, copy);
   switch (it.name) {
     case "Bash":
-      out.push(code("$ " + (i.command ?? "")));
+      out.push(code("$ " + (i.command ?? ""), i.command ?? ""));
       break;
     case "Edit":
       out.push(diff(i.file_path, [{ old_string: i.old_string, new_string: i.new_string }]));

@@ -6,6 +6,50 @@ function el(tag, cls, text) {
   return e;
 }
 
+// A code block with a Copy button (on hover, top right). `copy`: the text to copy, when it is not
+// the text shown (a shell command without its "$ ").
+export function codeBlock(text, copy = text) {
+  const box = el("div", "codebox");
+  const pre = el("pre");
+  pre.appendChild(el("code", null, text));
+  const b = el("button", "copy");
+  b.type = "button";
+  b.title = "Copy";
+  b.setAttribute("aria-label", "Copy the code");
+  b.innerHTML = COPY;
+  b.onclick = async (e) => {
+    e.stopPropagation();
+    const ok = await copyText(copy);
+    b.innerHTML = ok ? DONE : COPY;
+    b.title = ok ? "Copied" : "Could not copy";
+    b.classList.toggle("done", ok);
+    setTimeout(() => { b.innerHTML = COPY; b.title = "Copy"; b.classList.remove("done"); }, 1500);
+  };
+  box.append(pre, b);
+  return box;
+}
+
+const COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
+const DONE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>';
+
+async function copyText(t) {
+  try {
+    await navigator.clipboard.writeText(t);
+    return true;
+  } catch {
+    // The clipboard API can be blocked in a frame: the old way still works there.
+    const ta = document.createElement("textarea");
+    ta.value = t;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  }
+}
+
 export function markdown(src) {
   const root = el("div", "md");
   const lines = src.replace(/\r\n?/g, "\n").split("\n");
@@ -25,9 +69,7 @@ export function markdown(src) {
       const code = [];
       for (i++; i < lines.length && !lines[i].trim().startsWith(m[1]); i++) code.push(lines[i]);
       i++;
-      const pre = el("pre");
-      pre.appendChild(el("code", null, code.join("\n")));
-      root.appendChild(pre);
+      root.appendChild(codeBlock(code.join("\n")));
     } else if ((m = l.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/))) {
       root.appendChild(inline(el("h" + m[1].length), m[2]));
       i++;
