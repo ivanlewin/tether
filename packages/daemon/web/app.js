@@ -48,6 +48,134 @@ async function loadGroups() {
   renderGroups();
 }
 
+// --- list actions (in the VS Code tab) ------------------------------------------------------------
+// The same actions as the VS Code sidebar: on a session Rename, Move and Archive on hover, and the
+// rest in its "…" menu (also on a right click); on a group or a checkout, its "…" menu. The page asks
+// the extension, which runs the sidebar's own command (its dialogs, its confirmations) and then says
+// "changed" so that the list loads again.
+
+const ICON = {
+  rename: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  move: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M10 13h6M13 10l3 3-3 3"/>',
+  archive: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4"/>',
+  unarchive: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M12 17v-6M9.5 13.5 12 11l2.5 2.5"/>',
+  more: '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
+};
+
+function listAct(name, extra) {
+  parent.postMessage({ type: "act", act: name, ...extra }, "*");
+}
+if (EMBED === "vscode") addEventListener("message", (e) => { if (e.source === parent && e.data?.type === "changed") loadGroups(); });
+
+function iconButton(kind, label, onclick) {
+  const b = el("button", "ract");
+  b.type = "button";
+  b.title = label;
+  b.setAttribute("aria-label", label);
+  b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON[kind]}</svg>`;
+  b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); onclick(e); };
+  return b;
+}
+
+const sessionOf = (x) => ({ id: x.id, title: x.title, cwd: x.cwd ?? null, repo_root: x.repo_root ?? null, git_branch: x.git_branch ?? null, updated_at: x.updated_at ?? null });
+
+function sessionItems(x) {
+  const s = { session: sessionOf(x) };
+  return [
+    { label: "Open in Claude Code", run: () => listAct("openInClaude", s) },
+    { label: "Open in Claude Code, new window", run: () => listAct("openInNewWindow", s) },
+    null,
+    { label: "Rename…", run: () => listAct("rename", s) },
+    { label: "Move to another folder…", run: () => listAct("move", s) },
+    x.archived ? { label: "Unarchive", run: () => listAct("unarchive", s) } : { label: "Archive", run: () => listAct("archive", s) },
+    { label: "Copy session id", run: () => listAct("copyId", s) },
+    null,
+    { label: "Move to Trash…", danger: true, run: () => listAct("trash", s) },
+  ];
+}
+
+function sessionActs(a, x) {
+  const s = { session: sessionOf(x) };
+  const box = el("span", "racts");
+  box.append(
+    iconButton("rename", "Rename", () => listAct("rename", s)),
+    iconButton("move", "Move to another folder", () => listAct("move", s)),
+    x.archived ? iconButton("unarchive", "Unarchive", () => listAct("unarchive", s)) : iconButton("archive", "Archive", () => listAct("archive", s)),
+    iconButton("more", "More actions", (e) => popMenu(sessionItems(x), e.currentTarget)),
+  );
+  a.appendChild(box);
+  a.addEventListener("contextmenu", (e) => { e.preventDefault(); popMenu(sessionItems(x), null, e.clientX, e.clientY); });
+}
+
+function groupMenu(head, g) {
+  if (EMBED !== "vscode") return;
+  const scope = g.groupKey ? { groupKey: g.groupKey } : { subKey: g.subKey };
+  const items = () => [
+    ...(g.deleted ? [] : [{ label: "New session here", run: () => { newSession(g.path, true); document.body.classList.remove("side-open"); } }, null]),
+    { label: "Archive all sessions", run: () => listAct("archiveAll", scope) },
+    { label: "Move all sessions to…", run: () => listAct("moveAll", scope) },
+    null,
+    { label: "Move all sessions to Trash…", danger: true, run: () => listAct("trashAll", scope) },
+  ];
+  const more = iconButton("more", "More actions", (e) => popMenu(items(), e.currentTarget));
+  more.classList.add("hmore");
+  head.insertBefore(more, head.querySelector(".n"));
+  head.addEventListener("contextmenu", (e) => { e.preventDefault(); popMenu(items(), null, e.clientX, e.clientY); });
+}
+
+// The archived sessions, apart and closed at first, as in the sidebar.
+function archivedSection(list, searching) {
+  const key = "archived";
+  const isClosed = !searching && !closed.has("o:" + key);
+  const box = el("div", "group archived" + (isClosed ? " closed" : ""));
+  const head = el("div", "ghead");
+  head.innerHTML = SVG.chev;
+  head.append(el("span", null, "Archived"), el("span", "n", String(list.length)));
+  head.onclick = () => { if (closed.has("o:" + key)) closed.delete("o:" + key); else closed.add("o:" + key); renderGroups(); };
+  const items = el("div", "items");
+  for (const x of [...list].sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""))) items.appendChild(sessionRow({ ...x, archived: true }));
+  const subs = el("div", "subs");
+  subs.appendChild(items);
+  box.append(head, subs);
+  return box;
+}
+
+let popEl = null;
+function popMenu(items, anchor, x, y) {
+  popEl?.remove();
+  const m = el("div", "pop");
+  m.setAttribute("role", "menu");
+  for (const it of items) {
+    if (!it) { m.appendChild(el("div", "sep")); continue; }
+    const b = el("button", it.danger ? "danger" : null, it.label);
+    b.type = "button";
+    b.setAttribute("role", "menuitem");
+    b.onclick = (e) => { e.stopPropagation(); closePop(); it.run(); };
+    m.appendChild(b);
+  }
+  document.body.appendChild(m);
+  const r = anchor ? anchor.getBoundingClientRect() : { left: x, right: x, bottom: y, top: y };
+  const w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(innerWidth - w - 8, anchor ? r.right - w : r.left)) + "px";
+  m.style.top = (r.bottom + h + 8 > innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + "px";
+  popEl = m;
+  m.querySelector("button")?.focus();
+}
+function closePop() { popEl?.remove(); popEl = null; }
+document.addEventListener("click", (e) => { if (popEl && !popEl.contains(e.target)) closePop(); });
+document.addEventListener("keydown", (e) => {
+  if (!popEl) return;
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePop(); }
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const bs = [...popEl.querySelectorAll("button")];
+    const i = bs.indexOf(document.activeElement);
+    bs[(i + (e.key === "ArrowDown" ? 1 : -1) + bs.length) % bs.length]?.focus();
+  }
+}, true);
+window.addEventListener("blur", closePop);
+$("groups").addEventListener("scroll", closePop, { passive: true });
+
 async function loadLive() {
   try {
     const j = await (await fetch("/live")).json();
@@ -200,6 +328,7 @@ function renderGroups() {
     if (pinnedGroup) head.appendChild(el("span", "badge", "current"));
     head.appendChild(el("span", "n", String(g.count)));
     head.onclick = () => toggle(gkey);
+    groupMenu(head, { groupKey: g.repo_root, path: g.repo_root, deleted: g.exists === false });
     const subs = el("div", "subs");
     g.subgroups.forEach((s, i) => {
       const skey = "s:" + s.key;
@@ -234,12 +363,14 @@ function renderGroups() {
         more.onclick = () => { expanded.add(skey); renderGroups(); };
         items.appendChild(more);
       }
+      groupMenu(sh, { subKey: s.key, path: s.path, deleted: !s.exists });
       sb.append(sh, items);
       subs.appendChild(sb);
     });
     box.append(head, subs);
     out.push(box);
   }
+  if (data.archived?.length) out.push(archivedSection(data.archived, searching));
   if (!out.length) out.push(el("div", "side-note", query ? "No session matches." : "No sessions."));
   if (hide && hidden && !out.some((x) => x.classList.contains("group"))) out.push(el("div", "side-note", `${hidden} deleted folder${hidden === 1 ? "" : "s"} hidden.`));
   nav.replaceChildren(...out);
@@ -253,6 +384,7 @@ function sessionRow(x) {
   if (l) a.appendChild(el("span", "dot " + (l.status || "")));
   a.append(el("span", "t", x.title), el("span", "ago", ago(x.updated_at)));
   a.title = x.title;
+  if (EMBED === "vscode") sessionActs(a, x);
   a.onclick = (e) => {
     if (e.metaKey || e.ctrlKey) return;
     e.preventDefault();

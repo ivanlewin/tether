@@ -401,3 +401,21 @@ body.answering .qcard.open-q { display: none; }
 .ac-hint { flex: none; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-family: var(--mono); font-size: 12px; }
 .ac-desc { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .ac-note { color: var(--muted); padding: 8px 10px; }
+
+/* List actions (VS Code tab): buttons on a session on hover, a "…" on group headers, the menu. */
+.sess .racts { display: none; align-items: center; gap: 1px; flex: none; align-self: center; margin: -3px -6px -3px 0; }
+.sess:hover .racts, .sess:focus-within .racts { display: inline-flex; }
+.sess:hover .ago, .sess:focus-within .ago { display: none; }
+.ract { width: 24px; height: 24px; border: 0; border-radius: 6px; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; padding: 0; flex: none; }
+.ract svg { width: 15px; height: 15px; }
+.ract:hover, .ract:focus-visible { background: var(--sel); color: var(--fg); outline: none; }
+.ghead .hmore, .shead .hmore { display: none; width: 22px; height: 20px; }
+.ghead:hover .hmore, .shead:hover .hmore, .hmore:focus-visible { display: grid; margin-left: auto; }
+.ghead:hover .n, .shead:hover .n { margin-left: 4px; }
+.ghead .hmore svg, .shead .hmore svg { width: 14px; height: 14px; }
+.group.archived { margin-top: 6px; }
+.pop { position: fixed; z-index: 60; min-width: 220px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 5px; box-shadow: 0 10px 30px rgba(0,0,0,0.14); display: grid; }
+.pop button { border: 0; background: none; font: inherit; font-size: 13px; color: var(--fg); text-align: left; padding: 6px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.pop button:hover, .pop button:focus-visible { background: var(--hover); outline: none; }
+.pop button.danger { color: var(--err); }
+.pop .sep { height: 1px; background: var(--line); margin: 4px 6px; }

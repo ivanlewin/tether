@@ -3,7 +3,7 @@
 import * as vscode from "vscode";
 import { SidebarProvider, type SortMode } from "./sidebar";
 import { UsageProvider } from "./usage";
-import { openApp, initApp, connectSidebar, pushAppSettings } from "./app";
+import { openApp, initApp, connectSidebar, pushAppSettings, setAppActions } from "./app";
 import { consumePending, openSession, moveSessionTo, renameSession, trashSession, setArchived, tilde, DaemonError, type Session, type Result } from "./sessions";
 
 // What VS Code passes to a webview/context menu command: the element's data-vscode-context.
@@ -21,6 +21,34 @@ export function activate(context: vscode.ExtensionContext) {
     },
   });
   sidebar.onSettings = () => void pushAppSettings();
+  // The page's list in the Tether tab has the sidebar's actions; they run the same commands.
+  const ACTS: Record<string, string> = {
+    rename: "tether.renameSession",
+    move: "tether.moveSession",
+    archive: "tether.archiveSession",
+    unarchive: "tether.unarchiveSession",
+    trash: "tether.trashSession",
+    copyId: "tether.copySessionId",
+    openInClaude: "tether.openSessionInClaude",
+    openInNewWindow: "tether.openSessionInNewWindow",
+    archiveAll: "tether.archiveAll",
+    moveAll: "tether.moveAll",
+    trashAll: "tether.trashAll",
+  };
+  setAppActions(async (m) => {
+    const command = typeof m.act === "string" ? ACTS[m.act] : undefined;
+    if (!command) return;
+    const s = m.session as Session | undefined;
+    // A session that the sidebar has not listed (a search in the page, a long list): it learns it here.
+    if (s && typeof s.id === "string" && !sidebar.sessions.has(s.id)) sidebar.sessions.set(s.id, s);
+    const arg: MenuContext = {
+      sessionId: s?.id,
+      groupKey: typeof m.groupKey === "string" ? m.groupKey : undefined,
+      subKey: typeof m.subKey === "string" ? m.subKey : undefined,
+      path: typeof m.path === "string" ? m.path : undefined,
+    };
+    await vscode.commands.executeCommand(command, arg);
+  });
   const usage = new UsageProvider(context);
   const sessionOf = (arg: MenuContext | undefined): Session | undefined =>
     arg?.sessionId ? sidebar.sessions.get(arg.sessionId) : undefined;
