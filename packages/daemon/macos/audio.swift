@@ -6,7 +6,8 @@
 //   stdin:  frames of [1 byte kind][4 bytes length, LE][payload]
 //           "A": PCM16LE mono 24 kHz to play now. "C": clear what waits to play. "Q": quit.
 //   stderr: one JSON object per line: {"event":"ready"}, {"event":"level","mic":0.1,"out":0.3},
-//           {"event":"denied"}, {"event":"error","message":"…"}.
+//           {"event":"denied"}, {"event":"error","message":"…"}, {"event":"noecho","message":"…"}
+//           (it runs without echo cancellation, see below).
 // It ends when stdin closes (the daemon ended).
 import AVFoundation
 import Foundation
@@ -83,63 +84,98 @@ guard microphoneAllowed() else {
 }
 
 // --- The engine ------------------------------------------------------------------------------------
-let engine = AVAudioEngine()
-let input = engine.inputNode
-let player = AVAudioPlayerNode()
+// Voice processing: echo cancellation, noise suppression and gain control, on the input and the
+// output together (the output is the echo reference). macOS can fail to start it (error -10875,
+// when the system audio is in a bad state); then the helper tries once more with a new engine, and
+// at last runs without it: the microphone is then silent while the voice speaks ("gated"), so the
+// voice does not hear itself, but the person cannot talk over it.
 let playFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: RATE, channels: 1, interleaved: false)!
 let sendFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: RATE, channels: 1, interleaved: true)!
-
-do {
-  // Voice processing: echo cancellation, noise suppression and gain control, on the input and the
-  // output together (the output is the echo reference).
-  try input.setVoiceProcessingEnabled(true)
-} catch {
-  say(["event": "error", "message": "Voice processing is not available: \(error.localizedDescription)"])
-  exit(1)
-}
-if #available(macOS 14.0, *) {
-  // Do not turn down other apps' sound while Tether talks.
-  input.voiceProcessingOtherAudioDuckingConfiguration = AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
-}
-engine.attach(player)
-engine.connect(player, to: engine.mainMixerNode, format: playFormat)
-
-let inFormat = input.outputFormat(forBus: 0)
-guard let converter = AVAudioConverter(from: inFormat, to: sendFormat) else {
-  say(["event": "error", "message": "Cannot convert from \(inFormat)."])
-  exit(1)
-}
-// Voice processing can report several channels; the processed voice is the first one.
-if inFormat.channelCount > 1 { converter.channelMap = [0] }
 
 let levels = DispatchQueue(label: "levels")
 var micLevel: Float = 0
 var outLevel: Float = 0
 let stdout = FileHandle.standardOutput
+var gated = false
+var gateUntil: CFAbsoluteTime = 0 // while gated: the microphone is silent until then
 
-input.installTap(onBus: 0, bufferSize: 2400, format: inFormat) { buffer, _ in
-  let capacity = AVAudioFrameCount(Double(buffer.frameLength) * RATE / inFormat.sampleRate) + 32
-  guard let out = AVAudioPCMBuffer(pcmFormat: sendFormat, frameCapacity: capacity) else { return }
-  var given = false
-  var err: NSError?
-  converter.convert(to: out, error: &err) { _, status in
-    if given {
-      status.pointee = .noDataNow
-      return nil
+var engine: AVAudioEngine!
+var player: AVAudioPlayerNode!
+
+func start(voiceProcessing: Bool) -> Error? {
+  let e = AVAudioEngine()
+  let input = e.inputNode
+  if voiceProcessing {
+    do {
+      try input.setVoiceProcessingEnabled(true)
+    } catch {
+      return error
     }
-    given = true
-    status.pointee = .haveData
-    return buffer
+    if #available(macOS 14.0, *) {
+      // Do not turn down other apps' sound while Tether talks.
+      input.voiceProcessingOtherAudioDuckingConfiguration = AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
+    }
   }
-  guard err == nil, out.frameLength > 0, let p = out.int16ChannelData?[0] else { return }
-  let n = Int(out.frameLength)
-  var sum: Float = 0
-  for i in 0..<n {
-    let x = Float(p[i]) / 32768
-    sum += x * x
+  let p = AVAudioPlayerNode()
+  e.attach(p)
+  e.connect(p, to: e.mainMixerNode, format: playFormat)
+  let inFormat = input.outputFormat(forBus: 0)
+  guard let converter = AVAudioConverter(from: inFormat, to: sendFormat) else {
+    return NSError(domain: "tether", code: 1, userInfo: [NSLocalizedDescriptionKey: "Cannot convert from \(inFormat)."])
   }
-  levels.sync { micLevel = max(micLevel, (sum / Float(n)).squareRoot()) }
-  stdout.write(Data(bytes: p, count: n * 2))
+  // Voice processing can report several channels; the processed voice is the first one.
+  if inFormat.channelCount > 1 { converter.channelMap = [0] }
+  input.installTap(onBus: 0, bufferSize: 2400, format: inFormat) { buffer, _ in
+    let capacity = AVAudioFrameCount(Double(buffer.frameLength) * RATE / inFormat.sampleRate) + 32
+    guard let out = AVAudioPCMBuffer(pcmFormat: sendFormat, frameCapacity: capacity) else { return }
+    var given = false
+    var err: NSError?
+    converter.convert(to: out, error: &err) { _, status in
+      if given {
+        status.pointee = .noDataNow
+        return nil
+      }
+      given = true
+      status.pointee = .haveData
+      return buffer
+    }
+    guard err == nil, out.frameLength > 0, let p = out.int16ChannelData?[0] else { return }
+    let n = Int(out.frameLength)
+    if gated && CFAbsoluteTimeGetCurrent() < gateUntil {
+      for i in 0..<n { p[i] = 0 }
+    }
+    var sum: Float = 0
+    for i in 0..<n {
+      let x = Float(p[i]) / 32768
+      sum += x * x
+    }
+    levels.sync { micLevel = max(micLevel, (sum / Float(n)).squareRoot()) }
+    stdout.write(Data(bytes: p, count: n * 2))
+  }
+  do {
+    try e.start()
+  } catch {
+    input.removeTap(onBus: 0)
+    e.stop()
+    return error
+  }
+  engine = e
+  player = p
+  return nil
+}
+
+var failure = start(voiceProcessing: true)
+if failure != nil {
+  Thread.sleep(forTimeInterval: 0.5)
+  failure = start(voiceProcessing: true)
+}
+if let vpError = failure {
+  if let plainError = start(voiceProcessing: false) {
+    say(["event": "error", "message": "The audio did not start: \(plainError.localizedDescription)"])
+    exit(1)
+  }
+  gated = true
+  say(["event": "noecho", "message": "macOS echo cancellation did not start (\((vpError as NSError).code)), so the microphone pauses while the voice speaks. Restarting the Mac fixes this."])
 }
 
 // --- Playback --------------------------------------------------------------------------------------
@@ -170,23 +206,23 @@ func play(_ data: Data) {
     return false
   }
   if drop { return }
+  if gated {
+    // Silent microphone until this audio has played, and a short tail for the room's echo.
+    let ahead = Double(queue.sync { queued }) / RATE
+    gateUntil = CFAbsoluteTimeGetCurrent() + ahead + 0.35
+  }
   player.scheduleBuffer(buf) { queue.sync { queued -= n } }
 }
 
 func clear() {
   player.stop()
   queue.sync { queued = 0 }
+  gateUntil = 0
   player.play()
 }
 
-do {
-  try engine.start()
-} catch {
-  say(["event": "error", "message": "The audio did not start: \(error.localizedDescription)"])
-  exit(1)
-}
 player.play()
-say(["event": "ready", "input": "\(inFormat)"])
+say(["event": "ready", "input": "\(engine.inputNode.outputFormat(forBus: 0))", "echo_cancellation": !gated])
 
 // Levels for the page's orb, ten times a second.
 let ticker = DispatchSource.makeTimerSource(queue: levels)

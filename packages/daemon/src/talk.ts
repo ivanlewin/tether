@@ -136,6 +136,10 @@ You may answer small talk and questions about this conversation directly. Keep e
           onMic: (b) => this.sideband.audio(b),
           onReady: () => this.emit({ type: "audio", state: "ready" }),
           onLevel: (mic, out) => this.broadcast({ type: "level", mic, out }),
+          onNotice: (message) => {
+            this.log(`audio: ${message}`);
+            this.emit({ type: "notice", message });
+          },
           onEnd: (why) => this.end(why ?? "The audio stopped."),
         });
       } catch (e) {

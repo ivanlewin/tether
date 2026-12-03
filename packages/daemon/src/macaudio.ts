@@ -20,6 +20,8 @@ export type MacAudioEvents = {
   onMic: (base64: string) => void;
   onReady: () => void;
   onLevel: (mic: number, out: number) => void;
+  // Something the person should know, not an error (no echo cancellation).
+  onNotice?: (message: string) => void;
   onEnd: (why: string | null) => void;
 };
 
@@ -71,6 +73,7 @@ export class MacAudio {
         }
         if (m.event === "ready") this.ev.onReady();
         else if (m.event === "level") this.ev.onLevel(m.mic ?? 0, m.out ?? 0);
+        else if (m.event === "noecho") this.ev.onNotice?.(String(m.message));
         else if (m.event === "denied") why = "macOS did not give Tether Voice the microphone. Allow it in System Settings → Privacy & Security → Microphone.";
         else if (m.event === "error") why = String(m.message);
       }

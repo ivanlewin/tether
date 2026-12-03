@@ -206,6 +206,9 @@ function onTalk(me, w) {
     case "error":
       hooks.onNotice?.(w.message, true);
       break;
+    case "notice":
+      hooks.onNotice?.(w.message, false);
+      break;
     case "ended":
       finish(/person ended/.test(w.reason) ? null : w.reason, false);
       break;
