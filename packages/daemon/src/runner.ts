@@ -205,6 +205,10 @@ export function subscribe(session_id: string, l: Listener): () => void {
   };
 }
 
+export function runCommands(session_id: string) {
+  return runs.get(session_id)?.claude.commands() ?? null;
+}
+
 export function stateOf(session_id: string): RunState | null {
   return runs.get(session_id)?.state() ?? null;
 }

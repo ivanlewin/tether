@@ -389,3 +389,15 @@ body.answering .qcard.open-q { display: none; }
   .working .dots i, .steps .row.pending .mark, .pill.busy::before { animation: none; opacity: 0.8; }
   .working .wlabel, .steps.live > summary .head, .steps .row.pending > summary .what { animation: none; background: none; color: var(--muted); }
 }
+
+/* Completion menu: above the message box. */
+#form { position: relative; }
+.ac { position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); z-index: 25; max-height: min(340px, 50vh); overflow-y: auto; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 6px; box-shadow: 0 10px 30px rgba(0,0,0,0.1); font-size: 13.5px; }
+.ac-head { font-size: 12px; color: var(--muted); padding: 8px 10px 4px; }
+.ac-row { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 9px; cursor: pointer; min-width: 0; }
+.ac-row[aria-selected=true] { background: var(--sunk); }
+.ac-row svg { width: 15px; height: 15px; flex: none; color: var(--muted); }
+.ac-name { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.ac-hint { flex: none; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-family: var(--mono); font-size: 12px; }
+.ac-desc { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.ac-note { color: var(--muted); padding: 8px 10px; }

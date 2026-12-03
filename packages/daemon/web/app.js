@@ -854,8 +854,183 @@ function grow() {
 }
 text.addEventListener("input", grow);
 text.addEventListener("keydown", (e) => {
+  if (acKey(e)) return;
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
 });
+
+// --- completion ----------------------------------------------------------------------------------
+// As in Claude Code: "/" at the start for commands and skills, "@" for the files and folders of the
+// session's folder (Claude Code attaches the file), and "~/", "./" or "/…" for any path. The daemon
+// gives the lists (complete.ts).
+
+const acBox = $("ac");
+let ac = null; // { kind: "cmd" | "file" | "path", from, to, query, items, sel }
+let acSeq = 0, acTimer = null;
+const cmdCache = new Map(); // "cwd\0session" → Promise<commands>
+
+const acCwd = () => newCwd || sess?.cwd || startedIn;
+
+// The word at the cursor that asks for completion, or null.
+function acToken() {
+  const at = text.selectionStart;
+  if (at !== text.selectionEnd) return null;
+  const before = text.value.slice(0, at);
+  let m = before.match(/^\/([^\s/]*)$/);
+  if (m) return { kind: "cmd", from: 0, to: at, query: m[1] };
+  m = before.match(/(^|\s)@([^\s@]*)$/);
+  if (m) return { kind: "file", from: at - m[2].length - 1, to: at, query: m[2] };
+  m = before.match(/(^|\s)(~\S*|\.\.?\/\S*|\/\S*)$/);
+  if (m) return { kind: "path", from: at - m[2].length, to: at, query: m[2] === "~" ? "~/" : m[2] };
+  return null;
+}
+
+function acUpdate() {
+  clearTimeout(acTimer);
+  const t = acToken();
+  const cwd = acCwd();
+  if (!t || !cwd) return acClose();
+  acTimer = setTimeout(() => acLoad(t, cwd), t.kind === "cmd" ? 0 : 90);
+}
+
+async function acLoad(t, cwd) {
+  const seq = ++acSeq;
+  let items = [];
+  try {
+    if (t.kind === "cmd") {
+      const key = cwd + "\0" + (newCwd ? "" : current || "");
+      if (!cmdCache.has(key)) {
+        acShow(t, null); // "Loading…" the first time (Claude Code starts to tell its list)
+        const q = new URLSearchParams({ cwd });
+        if (!newCwd && current) q.set("session", current);
+        const p = fetch(`/complete/commands?${q}`).then((r) => r.json()).then((j) => j.commands || []);
+        cmdCache.set(key, p);
+        p.catch(() => cmdCache.delete(key));
+      }
+      const all = await cmdCache.get(key);
+      const q = t.query.toLowerCase();
+      const rank = (c) => (c.name.toLowerCase().startsWith(q) ? 0 : c.name.toLowerCase().includes(q) ? 1 : c.description.toLowerCase().includes(q) ? 2 : 9);
+      items = all.map((c) => [rank(c), c]).filter(([r]) => r < 9).sort((a, b) => (q ? a[0] - b[0] : 0) || Number(b[1].builtin) - Number(a[1].builtin) || a[1].name.localeCompare(b[1].name)).slice(0, q ? 60 : 200)
+        // Grouped when nothing is typed; one list, best match first, when something is.
+        .map(([, c]) => ({ label: "/" + c.name, hint: c.hint, desc: c.description, group: q ? "Commands and skills" : c.builtin ? "Commands" : "Skills and plugins", icon: c.builtin ? "cmd" : "skill", insert: "/" + c.name + " " }));
+    } else if (t.kind === "file") {
+      const j = await (await fetch(`/complete/files?${new URLSearchParams({ cwd, q: t.query })}`)).json();
+      items = (j.files || []).filter((f) => f.path !== t.query).map((f) => ({ label: f.path, group: "Files in " + home(cwd), icon: f.dir ? "dir" : "file", insert: "@" + f.path + (f.dir ? "" : " "), more: f.dir }));
+    } else {
+      const j = await (await fetch(`/complete/path?${new URLSearchParams({ cwd, p: t.query })}`)).json();
+      const folder = t.query.endsWith("/") ? t.query : t.query.slice(0, t.query.lastIndexOf("/") + 1);
+      items = (j.entries || []).map((e) => ({ label: e.name + (e.dir ? "/" : ""), group: folder || "./", icon: e.dir ? "dir" : "file", insert: folder + e.name + (e.dir ? "/" : " "), more: e.dir }));
+    }
+  } catch {
+    items = [];
+  }
+  if (seq !== acSeq) return;
+  const now = acToken();
+  if (!now || now.kind !== t.kind || now.from !== t.from) return acClose();
+  acShow(now, items);
+}
+
+const AC_ICON = {
+  cmd: '<path d="M10 20 14 4"/>',
+  skill: '<path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z"/>',
+  file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+  dir: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+};
+
+function acShow(t, items) {
+  ac = { ...t, items: items || [], sel: 0 };
+  acBox.hidden = false;
+  text.setAttribute("aria-expanded", "true");
+  if (!items) return acBox.replaceChildren(el("div", "ac-note", "Loading…"));
+  if (!items.length) return acBox.replaceChildren(el("div", "ac-note", t.kind === "cmd" ? "No command or skill matches." : "Nothing matches."));
+  const out = [];
+  let group = null;
+  items.forEach((it, i) => {
+    if (it.group !== group) out.push(el("div", "ac-head", (group = it.group)));
+    const row = el("div", "ac-row");
+    row.id = "ac-" + i;
+    row.setAttribute("role", "option");
+    const ic = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    ic.setAttribute("viewBox", "0 0 24 24");
+    ic.setAttribute("fill", "none");
+    ic.setAttribute("stroke", "currentColor");
+    ic.setAttribute("stroke-width", "2");
+    ic.setAttribute("stroke-linecap", "round");
+    ic.setAttribute("stroke-linejoin", "round");
+    ic.innerHTML = AC_ICON[it.icon];
+    row.append(ic, el("span", "ac-name", it.label));
+    if (it.hint) row.appendChild(el("span", "ac-hint", it.hint));
+    if (it.desc) row.appendChild(el("span", "ac-desc", it.desc));
+    row.title = it.desc || it.label;
+    row.onmousedown = (e) => { e.preventDefault(); acAccept(i); };
+    row.onmousemove = () => { if (ac && ac.sel !== i) { ac.sel = i; acMark(); } };
+    out.push(row);
+  });
+  acBox.replaceChildren(...out);
+  acMark();
+}
+
+function acMark() {
+  for (const r of acBox.querySelectorAll(".ac-row")) r.setAttribute("aria-selected", String(r.id === "ac-" + ac.sel));
+  const cur = $("ac-" + ac.sel);
+  cur?.scrollIntoView({ block: "nearest" });
+  if (cur) text.setAttribute("aria-activedescendant", cur.id);
+}
+
+function acClose() {
+  clearTimeout(acTimer);
+  acSeq++;
+  ac = null;
+  acBox.hidden = true;
+  text.setAttribute("aria-expanded", "false");
+  text.removeAttribute("aria-activedescendant");
+}
+
+function acAccept(i) {
+  const it = ac?.items[i];
+  if (!it) return;
+  const v = text.value;
+  text.value = v.slice(0, ac.from) + it.insert + v.slice(ac.to);
+  const at = ac.from + it.insert.length;
+  text.setSelectionRange(at, at);
+  grow();
+  acClose();
+  // A folder: go on into it.
+  if (it.more) acUpdate();
+  text.focus();
+}
+
+// Keys while the menu is open. Returns true when it used the key.
+function acKey(e) {
+  if (!ac || acBox.hidden || e.isComposing) return false;
+  const n = ac.items.length;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    if (!n) return false;
+    e.preventDefault();
+    ac.sel = (ac.sel + (e.key === "ArrowDown" ? 1 : -1) + n) % n;
+    acMark();
+    return true;
+  }
+  if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+    if (!n) return false;
+    e.preventDefault();
+    acAccept(ac.sel);
+    return true;
+  }
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    acClose();
+    return true;
+  }
+  return false;
+}
+
+text.setAttribute("aria-autocomplete", "list");
+text.setAttribute("aria-controls", "ac");
+text.addEventListener("input", acUpdate);
+text.addEventListener("click", acUpdate);
+text.addEventListener("keyup", (e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End") acUpdate(); });
+text.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== text) acClose(); }, 120));
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && run?.busy) { e.preventDefault(); stop(); }
 });

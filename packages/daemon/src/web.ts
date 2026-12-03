@@ -3,7 +3,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { extname, join, normalize } from "node:path";
+import { extname, isAbsolute, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { transcript, type Item } from "./transcript.ts";
 import { liveProcesses, type Live } from "./live.ts";
@@ -14,6 +14,7 @@ import { send as sendMessage, subscribe, stateOf, interrupt, answer, RunError } 
 import { queueOf, shouldQueue, enqueue, act as queueAct, stopped, QueueError } from "./queue.ts";
 import { saveAttachment, attachments, AttachError, MAX_UPLOAD } from "./attach.ts";
 import { imageOf } from "./transcript.ts";
+import { commands, files, paths } from "./complete.ts";
 
 const WEB_DIR = fileURLToPath(new URL("../web/", import.meta.url));
 const TYPES: Record<string, string> = {
@@ -100,6 +101,24 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
     }
     res.writeHead(200, { "content-type": TYPES[extname(file)], "cache-control": "no-store" });
     res.end(readFileSync(file));
+    return true;
+  }
+
+  // Completion for the composer (complete.ts).
+  if (url.pathname.startsWith("/complete/")) {
+    const cwd = url.searchParams.get("cwd") ?? "";
+    if (!cwd || !isAbsolute(cwd)) {
+      send(400, { error: "bad_request" });
+      return true;
+    }
+    const what = url.pathname.slice("/complete/".length);
+    if (what === "commands")
+      commands(cwd, url.searchParams.get("session") ?? undefined)
+        .then((list) => send(200, { commands: list }))
+        .catch((e) => send(502, { error: "commands", message: e instanceof Error ? e.message : String(e) }));
+    else if (what === "files") send(200, { files: files(cwd, url.searchParams.get("q") ?? "") });
+    else if (what === "path") send(200, { entries: paths(cwd, url.searchParams.get("p") ?? "") });
+    else send(404, { error: "not_found" });
     return true;
   }
 

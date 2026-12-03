@@ -1,7 +1,7 @@
 // One Claude Code session run by the daemon through the Agent SDK, fed one message at a time.
 // It uses the person's own Claude Code: their login, their settings (permission rules and default
 // mode), and the same session files, so the session also shows in the VS Code panel.
-import { query, type CanUseTool, type PermissionResult, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { query, type CanUseTool, type PermissionResult, type Query, type SDKMessage, type SDKUserMessage, type SlashCommand } from "@anthropic-ai/claude-agent-sdk";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -86,6 +86,11 @@ export class ClaudeRun {
       this.opts.onEvent({ type: "busy" });
     }
     this.wake?.();
+  }
+
+  // The slash commands and skills that this session accepts (for the composer's menu).
+  commands(): Promise<SlashCommand[]> {
+    return this.q.supportedCommands();
   }
 
   get asking(): Ask | null {
@@ -213,6 +218,20 @@ export class ClaudeRun {
 
 // The child inherits the daemon's environment, minus what would make it look like the Claude Code
 // that started the daemon (a test daemon run from a VS Code session has these).
+// The commands that Claude Code accepts in a folder, without a session: Claude Code starts, says
+// what it has, and ends. No prompt goes to the model.
+export async function probeCommands(cwd: string): Promise<SlashCommand[]> {
+  async function* none(): AsyncGenerator<SDKUserMessage> {
+    await new Promise(() => {});
+  }
+  const q = query({ prompt: none(), options: { cwd, pathToClaudeCodeExecutable: CLAUDE_BIN, env: childEnv() } });
+  try {
+    return await Promise.race([q.supportedCommands(), new Promise<never>((_, b) => setTimeout(() => b(new Error("Claude Code did not answer.")), 20_000))]);
+  } finally {
+    q.close?.();
+  }
+}
+
 function childEnv(): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = { ...process.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" };
   for (const k of ["CLAUDE_CODE_ENTRYPOINT", "CLAUDECODE", "CLAUDE_CODE_SSE_PORT"]) delete env[k];
