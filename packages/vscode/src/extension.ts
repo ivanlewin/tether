@@ -71,13 +71,18 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.window.registerWebviewViewProvider("tether.launcher", {
       resolveWebviewView(view) {
         view.webview.html = `<!doctype html><html><body style="font:13px var(--vscode-font-family);color:var(--vscode-descriptionForeground);padding:8px 12px">Tether opens in an editor tab.</body></html>`;
-        const go = () => {
+        const go = async () => {
           if (!view.visible) return;
           openApp();
-          void vscode.commands.executeCommand("workbench.action.closeSidebar");
+          // Leave Explorer as the side bar's last panel before closing it: otherwise Cmd B opens this
+          // panel again, which opens the tab and closes the side bar at once.
+          await vscode.commands.executeCommand("workbench.view.explorer");
+          await vscode.commands.executeCommand("workbench.action.closeSidebar");
+          // Explorer took the focus; give it back to the Tether tab.
+          openApp();
         };
-        go();
-        view.onDidChangeVisibility(go);
+        void go();
+        view.onDidChangeVisibility(() => void go());
       },
     }),
     // A new session starts in the Tether tab, in the folder of this window (or the group's folder).
