@@ -1,5 +1,6 @@
 // Tether web app: Claude Code sessions in the browser. See DESIGN.md, "Web app".
 import { markdown, codeBlock } from "/web/md.js";
+import { richText } from "/web/editor.js";
 import { startVoice, stopVoice, voiceOn, voiceSession, toggleMute, chosenVoice, chooseVoice } from "/web/voice.js";
 
 const $ = (id) => document.getElementById(id);
@@ -835,7 +836,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
   // In a text box with words in it, Option ↑ and ↓ move the cursor.
   const t = e.target;
-  if (t.closest?.("input, select") || (t.tagName === "TEXTAREA" && t.value)) return;
+  if (t.closest?.("input, select") || (t.tagName === "TEXTAREA" && t.value) || (text.contains(t) && text.value)) return;
   e.preventDefault();
   navMove(e.key === "ArrowUp" ? -1 : 1);
 });
@@ -951,7 +952,8 @@ document.addEventListener("keydown", (e) => {
 
 // --- composer ------------------------------------------------------------------------------------
 
-const text = $("text"), form = $("form");
+// The message box: plain Markdown, shown formatted while the person types (editor.js).
+const text = richText($("text")), form = $("form");
 
 function setStatus(msg, error) {
   const st = $("status");
@@ -1017,7 +1019,7 @@ document.addEventListener("keydown", (e) => {
 
 // A click on an empty part of the message box (its bar, its padding) puts the cursor in the text.
 form.addEventListener("mousedown", (e) => {
-  if (e.button !== 0 || e.target === text) return;
+  if (e.button !== 0 || text.contains(e.target)) return;
   if (e.target.closest("button, a, input, select, textarea, label, .chip, .ac, [role=option]")) return;
   e.preventDefault();
   if (document.activeElement !== text) {
@@ -1267,7 +1269,7 @@ const AC_ICON = {
 };
 
 function acShow(t, items) {
-  ac = { ...t, items: items || [], sel: 0 };
+  ac = { ...t, items: items || [], sel: 0, loading: !items };
   acBox.hidden = false;
   text.setAttribute("aria-expanded", "true");
   if (!items) return acBox.replaceChildren(el("div", "ac-note", "Loading…"));
@@ -1341,6 +1343,11 @@ function acKey(e) {
     return true;
   }
   if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+    // While the list still loads, Enter does not send the half-typed command.
+    if (!n && ac.loading) {
+      e.preventDefault();
+      return true;
+    }
     if (!n) return false;
     e.preventDefault();
     acAccept(ac.sel);

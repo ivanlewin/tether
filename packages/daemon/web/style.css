@@ -442,3 +442,18 @@ body.answering .qcard.open-q { display: none; }
 /* "Ask Claude" over a selection in the conversation. */
 .quote { position: fixed; z-index: 40; border: 1px solid var(--line); background: var(--card); color: var(--fg); font: inherit; font-size: 13px; padding: 5px 11px; border-radius: 9px; box-shadow: 0 4px 16px rgba(0,0,0,0.1); cursor: pointer; }
 .quote:hover { background: var(--sunk); }
+
+/* The message box as a rich editor (editor.js): Markdown shown formatted, the marks faint. */
+#text.rich { min-height: 1.5em; max-height: 40vh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; outline: none; cursor: text; position: relative; }
+#text.rich.empty::before { content: attr(data-placeholder); color: var(--faint); position: absolute; pointer-events: none; }
+#text.rich[aria-disabled=true] { opacity: 0.6; }
+#text.rich .ln { min-height: 1.5em; }
+#text.rich .mk { color: var(--faint); }
+#text.rich .q { border-left: 3px solid var(--line); padding-left: 10px; color: var(--muted); }
+#text.rich .h { font-weight: 650; }
+#text.rich .b { font-weight: 650; }
+#text.rich .ic { font-family: var(--mono); font-size: 0.88em; background: var(--sunk); border-radius: 4px; padding: 0.05em 0.25em; }
+#text.rich .code { font-family: var(--mono); font-size: 0.88em; background: var(--sunk); padding: 0 10px; }
+#text.rich .code.start { border-radius: 8px 8px 0 0; padding-top: 4px; }
+#text.rich .code.end { border-radius: 0 0 8px 8px; padding-bottom: 4px; }
+#text.rich .code.start.end { border-radius: 8px; }
