@@ -16,6 +16,8 @@ import type { Ask, ClaudeEvent } from "./claude.ts";
 import { createWebrtcSession, Sideband, clip, type LiveEvent } from "./gptlive.ts";
 import { send, subscribe, stateOf, interrupt, answer, heldBy } from "./runner.ts";
 import { VOICE_MARK } from "./transcript.ts";
+import { enqueue } from "./queue.ts";
+import { selectionOf, type Selection } from "./selection.ts";
 import { MacAudio } from "./macaudio.ts";
 
 const LIVE_MODEL = process.env.TETHER_LIVE_MODEL ?? "gpt-live-1.1";
@@ -34,7 +36,7 @@ const YES = /^\W*(yes|yeah|yep|sure|ok(ay)?|go( ahead)?|do it|allow( it)?|approv
 const NO = /^\W*(no|nope|don'?t|do not|deny|stop|cancel|wait|nah|negativo|para|par[aá]|detente|cancela|no lo hagas|esper[aá])\b/i;
 const STOP = /^\W*(stop|cancel|abort|wait|hold on|para|par[aá]|detente|cancel[aá]|esper[aá]|basta|frena)\b/i;
 
-export type TalkTarget = { cwd: string; session_id?: string; title?: string; voice?: string };
+export type TalkTarget = { cwd: string; session_id?: string; title?: string; voice?: string } & Selection;
 
 type Delta = { text: string; start_ms: number; end_ms: number };
 type Wire = { seq: number; type: string; [k: string]: unknown };
@@ -74,7 +76,9 @@ export class Talk {
 
   constructor(target: TalkTarget) {
     if (!existsSync(target.cwd)) throw new Error(`${target.cwd} does not exist.`);
-    this.target = target;
+    const previous = selectionOf(target.session_id);
+    if (target.session_id && target.agent && target.agent !== previous.agent) throw new Error("Use Continue with to switch agents before starting voice.");
+    this.target = { ...target, agent: target.agent ?? previous.agent, model: target.model === undefined ? previous.model : target.model };
     this.session_id = target.session_id ?? null;
     this.sideband = new Sideband(
       (e) => this.onLive(e),
@@ -98,7 +102,7 @@ export class Talk {
     const project = basename(cwd);
     // The person talks to Claude, not to an assistant in between: the voice speaks as Claude, in
     // the first person, and the work that Claude Code does is its own work.
-    const instructions = `You are Claude, the coding agent that works with the person on their computer. You talk with them by voice.
+    const instructions = `You are ${this.target.agent === "codex" ? "Codex" : "Claude"}, the coding agent that works with the person on their computer. You talk with them by voice.
 Project: ${project}. ${resume ? `Session: "${this.target.title ?? "an earlier session"}" (continued).` : "A new session."}
 
 You do your work (read and change code, run commands, look things up, make plans) through the delegation tool. Results of a delegation are your own work.
@@ -213,7 +217,9 @@ You may answer small talk and questions about this conversation directly. Keep e
     }
     const queued = !!state?.busy;
     try {
-      const sid = await send({ cwd: this.target.cwd, session_id: id ?? undefined, text: VOICE_MARK + text });
+      const selected = { agent: this.target.agent, model: this.target.model };
+      if (id && queued) enqueue(id, this.target.cwd, VOICE_MARK + text, [], selected);
+      const sid = id && queued ? id : await send({ cwd: this.target.cwd, session_id: id ?? undefined, text: VOICE_MARK + text, ...selected });
       if (!id) {
         this.session_id = sid;
         this.watch(sid);

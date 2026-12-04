@@ -1,7 +1,7 @@
 // Local HTTP API and file watcher. Binds 127.0.0.1 only until phase 2 adds auth.
 import type { DatabaseSync } from "node:sqlite";
 import { createServer, type IncomingMessage } from "node:http";
-import { watch } from "node:fs";
+import { existsSync, mkdirSync, watch } from "node:fs";
 import { join } from "node:path";
 import { indexAll, indexFile, CLAUDE_PROJECTS } from "./indexer.ts";
 import { search, listSessions, sessionMessages } from "./search.ts";
@@ -13,6 +13,8 @@ import { getUsage } from "./usage.ts";
 import { Talk, getTalk, VOICES, DEFAULT_VOICE } from "./talk.ts";
 import { LiveError } from "./gptlive.ts";
 import { handleWeb } from "./web.ts";
+import { CODEX_SESSIONS, codexId } from "./codex-history.ts";
+import { configureSelection, validateSelection } from "./selection.ts";
 import { loadQueues } from "./queue.ts";
 
 
@@ -27,9 +29,11 @@ const WRITE_HEADER = "x-tether";
 
 export function startWatcher(db: DatabaseSync, root = CLAUDE_PROJECTS, onChange?: (session_id: string) => void) {
   const pending = new Map<string, NodeJS.Timeout>();
-  const w = watch(root, { recursive: true }, (_event, rel) => {
+  mkdirSync(root, { recursive: true });
+  const roots = [root, CODEX_SESSIONS].filter(existsSync);
+  const watchers = roots.map((watchRoot) => watch(watchRoot, { recursive: true }, (_event, rel) => {
     if (!rel || !rel.endsWith(".jsonl") || rel.includes("/subagents/")) return;
-    const path = join(root, rel);
+    const path = join(watchRoot, rel);
     clearTimeout(pending.get(path));
     pending.set(
       path,
@@ -38,16 +42,16 @@ export function startWatcher(db: DatabaseSync, root = CLAUDE_PROJECTS, onChange?
         try {
           const added = indexFile(db, path);
           if (added !== null) resolveRepos(db);
-          if (added) onChange?.(rel.split("/").pop()!.replace(/\.jsonl$/, ""));
+          if (added) onChange?.(codexId(path) ?? rel.split("/").pop()!.replace(/\.jsonl$/, ""));
         } catch (e) {
           console.error(`index failed: ${path}`, e);
         }
       }, DEBOUNCE_MS),
     );
-  });
+  }));
   const timer = setInterval(() => indexAll(db, root), RESCAN_MS);
   return () => {
-    w.close();
+    for (const w of watchers) w.close();
     clearInterval(timer);
   };
 }
@@ -59,6 +63,7 @@ async function readJson(req: IncomingMessage): Promise<any> {
 }
 
 export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
+  configureSelection(db);
   loadQueues();
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -68,7 +73,8 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
     };
     // A web page that rebinds its own host name to 127.0.0.1 would pass the browser's same-origin
     // checks, but it still sends its own name in Host.
-    const allowed = [`127.0.0.1:${port}`, `localhost:${port}`];
+    const boundPort = (server.address() as { port: number } | null)?.port ?? port;
+    const allowed = [`127.0.0.1:${boundPort}`, `localhost:${boundPort}`];
     if (!allowed.includes(req.headers.host ?? "")) return send(403, { error: "forbidden_host" });
     try {
       // The web app (DESIGN.md, "Web app").
@@ -95,7 +101,8 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
           // native: the Mac's microphone and speaker (the VS Code tab), instead of the page's WebRTC.
           if ((typeof body.sdp !== "string" && body.native !== true) || typeof body.cwd !== "string") return send(400, { error: "bad_request", message: "cwd, and sdp or native, are required." });
           try {
-            const talk = new Talk({ cwd: body.cwd, session_id: typeof body.session_id === "string" ? body.session_id : undefined, title: typeof body.title === "string" ? body.title : undefined, voice: typeof body.voice === "string" ? body.voice : undefined });
+            const selected = validateSelection(body);
+            const talk = new Talk({ ...selected, cwd: body.cwd, session_id: typeof body.session_id === "string" ? body.session_id : undefined, title: typeof body.title === "string" ? body.title : undefined, voice: typeof body.voice === "string" ? body.voice : undefined });
             return send(200, await talk.start(body.native === true ? null : body.sdp));
           } catch (e) {
             const code = e instanceof LiveError ? e.code : "talk_failed";
@@ -171,7 +178,7 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
           }),
         });
       }
-      if (url.pathname === "/health") return send(200, { ok: true });
+      if (url.pathname === "/health") return send(200, { ok: true, api_version: 2, capabilities: ["models", "agent_handoff", "codex_titles", "codex_message_cleanup"] });
       send(404, { error: "not_found" });
     } catch (e) {
       console.error(e);

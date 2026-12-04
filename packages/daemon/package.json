@@ -13,7 +13,8 @@
     "index": "node src/cli.ts index",
     "search": "node src/cli.ts search",
     "serve": "node src/cli.ts serve",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts"
   },
   "devDependencies": {
     "@types/node": "26.6.6",

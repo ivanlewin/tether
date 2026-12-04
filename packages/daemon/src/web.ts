@@ -10,10 +10,15 @@ import { liveProcesses, type Live } from "./live.ts";
 import { SESSION_COLUMNS, type SessionSummary } from "./search.ts";
 import { indexFile, CLAUDE_PROJECTS } from "./indexer.ts";
 import { resolveRepos } from "./repo.ts";
-import { send as sendMessage, subscribe, stateOf, interrupt, answer, RunError } from "./runner.ts";
+import { send as sendMessage, subscribe, stateOf, interrupt, answer, heldBy, getRun, RunError } from "./runner.ts";
 import { queueOf, shouldQueue, enqueue, act as queueAct, stopped, QueueError } from "./queue.ts";
 import { saveAttachment, attachments, AttachError, MAX_UPLOAD } from "./attach.ts";
 import { imageOf } from "./transcript.ts";
+import { codexFiles, codexId } from "./codex-history.ts";
+import { syncCodexTitles } from "./codex-titles.ts";
+import { selectionOf, validateSelection } from "./selection.ts";
+import { handoff } from "./handoff.ts";
+import { CodexRpc } from "./codex-rpc.ts";
 import { commands, files, paths } from "./complete.ts";
 
 const WEB_DIR = fileURLToPath(new URL("../web/", import.meta.url));
@@ -33,11 +38,14 @@ const PING_MS = 25_000;
 type Session = SessionSummary & { path: string };
 
 function session(db: DatabaseSync, id: string): Session | undefined {
+  syncCodexTitles(db);
   const get = () => db.prepare(`select ${SESSION_COLUMNS}, s.path from sessions s where s.id = ?`).get(id) as Session | undefined;
   const s = get();
   if (s) return s;
+  const codex = codexFiles().find((p) => codexId(p) === id);
+  if (codex) { indexFile(db, codex); resolveRepos(db); return get(); }
   // A session that started a moment ago: the watcher has not indexed its file yet.
-  for (const dir of readdirSync(CLAUDE_PROJECTS)) {
+  for (const dir of existsSync(CLAUDE_PROJECTS) ? readdirSync(CLAUDE_PROJECTS) : []) {
     const path = join(CLAUDE_PROJECTS, dir, `${id}.jsonl`);
     if (existsSync(path)) {
       indexFile(db, path);
@@ -50,7 +58,7 @@ function session(db: DatabaseSync, id: string): Session | undefined {
 type Activity = { pid: number; status: string | null; entrypoint: string | null } | null;
 
 function activity(id: string, live: Live[] = liveProcesses()): Activity {
-  const p = live.find((x) => x.session_id === id);
+  const p = live.find((x) => x.session_id === id) ?? heldBy(id);
   return p ? { pid: p.pid, status: p.status, entrypoint: p.entrypoint } : null;
 }
 
@@ -72,7 +80,7 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
     res.end(JSON.stringify(body));
   };
   if (req.method === "POST") {
-    const action = url.pathname.match(/^\/sessions\/([0-9a-f-]{36})\/(interrupt|answer|queue)$/);
+    const action = url.pathname.match(/^\/sessions\/([0-9a-f-]{36})\/(interrupt|answer|queue|handoff)$/);
     if (url.pathname !== "/run" && url.pathname !== "/attachments" && !action) return false;
     // The same rule as every other write: a header that a cross-site page cannot send.
     if (req.headers["x-tether"] !== "1") {
@@ -83,7 +91,7 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
       void upload(req, url, send).catch((e) => send(e instanceof AttachError ? 400 : 500, { error: "attachment", message: e instanceof Error ? e.message : String(e) }));
       return true;
     }
-    void post(req, action, send).catch((e) => {
+    void post(db, req, action, send).catch((e) => {
       if (e instanceof QueueError || e instanceof AttachError) send(409, { error: e instanceof QueueError ? "queue" : "attachment", message: e.message });
       else if (e instanceof RunError) send(e.code === "held" ? 409 : e.code === "bad_request" || e.code === "no_folder" ? 400 : 502, { error: e.code, message: e.message });
       else send(500, { error: "internal", message: e instanceof Error ? e.message : String(e) });
@@ -101,6 +109,31 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
     }
     res.writeHead(200, { "content-type": TYPES[extname(file)], "cache-control": "no-store" });
     res.end(readFileSync(file));
+    return true;
+  }
+
+  if (url.pathname === "/models") {
+    if (url.searchParams.get("agent") !== "codex") {
+      send(200, { models: [{ id: "sonnet", name: "Sonnet" }, { id: "opus", name: "Opus" }, { id: "haiku", name: "Haiku" }] });
+    } else {
+      const cwd = url.searchParams.get("cwd");
+      const modelCwd = cwd && isAbsolute(cwd) && existsSync(cwd) && statSync(cwd).isDirectory() ? cwd : WEB_DIR;
+      const rpc = new CodexRpc(modelCwd);
+      void (async () => {
+        try {
+          await rpc.initialize();
+          const models = [];
+          let cursor: string | null = null;
+          do {
+            const r = await rpc.request("model/list", { cursor });
+            models.push(...r.data.map((m: any) => ({ id: m.model, name: m.displayName })));
+            cursor = r.nextCursor ?? null;
+          } while (cursor);
+          send(200, { models });
+        } catch (e) { send(502, { message: e instanceof Error ? e.message : String(e) }); }
+        finally { rpc.close(); }
+      })();
+    }
     return true;
   }
 
@@ -143,20 +176,36 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
   const m = url.pathname.match(/^\/sessions\/([0-9a-f-]{36})\/(transcript|live)$/);
   if (!m) return false;
   const s = session(db, m[1]);
+  if ((!s || !existsSync(s.path)) && getRun(m[1])) {
+    // Native sessions may receive an id before their first rollout is flushed to disk.
+    void (async () => {
+      const deadline = Date.now() + 15_000;
+      let pending = s;
+      while ((!pending || !existsSync(pending.path)) && Date.now() < deadline && !res.destroyed) {
+        await new Promise((r) => setTimeout(r, 100));
+        pending = session(db, m[1]);
+      }
+      if (res.destroyed) return;
+      if (!pending || !existsSync(pending.path)) return send(503, { message: "The agent has not saved its session yet. Open it again in a moment." });
+      if (m[2] === "live") live(db, pending, req, res);
+      else send(200, { session: { ...pending, ...selectionOf(pending.id) }, activity: activity(pending.id), ...page(transcript(pending.path), url.searchParams.get("before")) });
+    })().catch((e) => send(500, { message: String(e) }));
+    return true;
+  }
   if (!s || !existsSync(s.path)) {
     send(404, { error: "not_found" });
     return true;
   }
   if (m[2] === "transcript") {
     const limit = Number(url.searchParams.get("limit")) || PAGE;
-    send(200, { session: s, activity: activity(s.id), ...page(transcript(s.path), url.searchParams.get("before"), limit) });
+    send(200, { session: { ...s, ...selectionOf(s.id) }, activity: activity(s.id), ...page(transcript(s.path), url.searchParams.get("before"), limit) });
     return true;
   }
   live(db, s, req, res);
   return true;
 }
 
-async function post(req: IncomingMessage, action: RegExpMatchArray | null, send: (status: number, body: unknown) => void) {
+async function post(db: DatabaseSync, req: IncomingMessage, action: RegExpMatchArray | null, send: (status: number, body: unknown) => void) {
   let body: any = {};
   try {
     let raw = "";
@@ -165,16 +214,23 @@ async function post(req: IncomingMessage, action: RegExpMatchArray | null, send:
   } catch {
     throw new RunError("bad_request", "The body is not JSON.");
   }
+  let selection;
+  try { selection = validateSelection(body); } catch (e) { throw new RunError("bad_request", (e as Error).message); }
   if (!action) {
     if (typeof body.cwd !== "string" || typeof body.text !== "string") throw new RunError("bad_request", "cwd and text are required.");
     const sid = typeof body.session_id === "string" ? body.session_id : undefined;
     const files = attachments(body.attachments);
+    if (sid && selection.agent && selection.agent !== selectionOf(sid).agent) throw new RunError("bad_request", "Use Continue with to switch agents.");
     // Claude Code is at work on it (here, in VS Code or in a terminal): the message waits its turn.
-    if (sid && shouldQueue(sid)) return send(200, { session_id: sid, queued: enqueue(sid, body.cwd, body.text, files) });
-    const session_id = await sendMessage({ cwd: body.cwd, session_id: sid, text: body.text, attachments: files });
+    if (sid && shouldQueue(sid)) return send(200, { session_id: sid, queued: enqueue(sid, body.cwd, body.text, files, selection) });
+    const session_id = await sendMessage({ cwd: body.cwd, session_id: sid, text: body.text, attachments: files, ...selection });
     return send(200, { session_id });
   }
   const [, id, what] = action;
+  if (what === "handoff") {
+    if (!selection.agent) throw new RunError("bad_request", "Choose an agent.");
+    return send(200, await handoff(db, id, selection.agent, selection.model));
+  }
   if (what === "interrupt") {
     stopped(id);
     return send(200, { ok: await interrupt(id) });
@@ -222,7 +278,7 @@ function live(db: DatabaseSync, s: Session, req: IncomingMessage, res: ServerRes
   try {
     const all = transcript(s.path);
     remember(all);
-    emit("reset", { session: s, ...page(all, null) });
+    emit("reset", { session: { ...s, ...selectionOf(s.id) }, ...page(all, null) });
   } catch (e) {
     emit("error", { message: String(e) });
   }
@@ -243,6 +299,8 @@ function live(db: DatabaseSync, s: Session, req: IncomingMessage, res: ServerRes
       if (size === lastSize) return;
       lastSize = size;
       // The index learns the title and the folder of a new session after its first records.
+      indexFile(db, s.path);
+      resolveRepos(db);
       const fresh = session(db, s.id);
       if (fresh && JSON.stringify(fresh) !== JSON.stringify(s)) {
         s = fresh;
@@ -256,7 +314,7 @@ function live(db: DatabaseSync, s: Session, req: IncomingMessage, res: ServerRes
       const ids = new Set(all.map((x) => x.id));
       if ([...sent.keys()].some((id) => !ids.has(id))) {
         remember(all);
-        emit("reset", { session: s, ...page(all, null) });
+        emit("reset", { session: { ...s, ...selectionOf(s.id) }, ...page(all, null) });
       } else if (changed.length) {
         remember(all);
         emit("items", { items: changed });

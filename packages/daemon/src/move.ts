@@ -29,6 +29,7 @@ const MAX_TITLE = 200;
 // Appends the record that Claude Code's own rename writes; the newest custom-title wins, in the
 // Claude Code panel and here. A running session keeps its old name in its open tab.
 export function renameSession(db: DatabaseSync, session_id: string, title: string) {
+  requireClaude(db, session_id);
   const row = db.prepare("select path from sessions where id = ?").get(session_id) as { path: string } | undefined;
   if (!row) throw new MoveError("not_found", "No session with this id.");
   const clean = title.replace(/\s+/g, " ").trim().slice(0, MAX_TITLE);
@@ -53,6 +54,7 @@ function endsWithNewline(path: string): boolean {
 }
 
 export async function moveSession(db: DatabaseSync, session_id: string, target: string) {
+  requireClaude(db, session_id);
   const row = db.prepare("select path, cwd from sessions where id = ?").get(session_id) as { path: string; cwd: string | null } | undefined;
   if (!row) throw new MoveError("not_found", "No session with this id.");
   const to = resolve(target);
@@ -106,6 +108,7 @@ export async function moveSession(db: DatabaseSync, session_id: string, target: 
 // Puts a session's files in the macOS Trash (one folder per session), so a mistake can be undone
 // from Finder. Claude Code then no longer lists the session.
 export function trashSession(db: DatabaseSync, session_id: string) {
+  requireClaude(db, session_id);
   const row = db.prepare("select path, coalesce(custom_title, ai_title, first_prompt) as title from sessions where id = ?").get(session_id) as
     | { path: string; title: string | null }
     | undefined;
@@ -126,4 +129,10 @@ export function trashSession(db: DatabaseSync, session_id: string) {
   db.prepare("delete from sessions where id = ?").run(session_id);
   db.exec("commit");
   return { session_id, trashed_to: dest };
+}
+
+// Native Codex history also has its own metadata database. Claude file operations cannot edit it.
+function requireClaude(db: DatabaseSync, id: string) {
+  const row = db.prepare("select agent from sessions where id = ?").get(id) as { agent: string } | undefined;
+  if (row?.agent === "codex") throw new MoveError("unsupported_agent", "Manage Codex session names and files in Codex. Tether can archive them here.");
 }

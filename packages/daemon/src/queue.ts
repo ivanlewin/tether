@@ -2,6 +2,7 @@
 // is at work waits here, and one message goes after each finished turn. It lives in the daemon, so
 // it goes on when the page closes, and it can wait for VS Code (or a terminal) to finish with the
 // session. It is saved next to the index, so a restart keeps it (paused). See DESIGN.md, "Web app".
+import type { Selection } from "./selection.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -9,7 +10,7 @@ import { send, stateOf, interrupt, heldBy, RunError } from "./runner.ts";
 import { DEFAULT_DB_PATH } from "./db.ts";
 import type { Attachment } from "./attach.ts";
 
-export type Entry = { id: string; text: string; attachments?: Attachment[] };
+export type Entry = { id: string; text: string; attachments?: Attachment[] } & Selection;
 // reason: why it is paused ("stopped", "failed", "editing", "restored", "restarted", "person"), or
 // null. error: why the last send failed.
 export type QueueState = { entries: Entry[]; paused: boolean; reason: string | null; sending: boolean; error: string | null };
@@ -44,20 +45,20 @@ export function shouldQueue(session_id: string): boolean {
   return busy(session_id) || !!(q && (q.entries.length || q.sending));
 }
 
-export function enqueue(session_id: string, cwd: string, text: string, attachments: Attachment[] = []): Entry {
+export function enqueue(session_id: string, cwd: string, text: string, attachments: Attachment[] = [], selection: Selection = {}): Entry {
   const t = text.trim();
   if (!t && !attachments.length) throw new QueueError("The message is empty.");
   let q = queues.get(session_id);
   if (!q) queues.set(session_id, (q = { entries: [], paused: false, reason: null, sending: false, error: null, cwd, resumeAfterEdit: false }));
   q.cwd = cwd;
-  const e: Entry = { id: randomUUID(), text: t, ...(attachments.length ? { attachments } : {}) };
+  const e: Entry = { id: randomUUID(), text: t, ...selection, ...(attachments.length ? { attachments } : {}) };
   q.entries.push(e);
   changed();
   return e;
 }
 
 // The page's actions on one entry or on the whole queue.
-export async function act(session_id: string, op: string, a: { id?: string; text?: string; delta?: number; index?: number; cwd?: string; attachments?: Attachment[] }): Promise<void> {
+export async function act(session_id: string, op: string, a: { id?: string; text?: string; delta?: number; index?: number; cwd?: string; attachments?: Attachment[] } & Selection): Promise<void> {
   let q = queues.get(session_id);
   if (!q && op === "restore" && a.cwd) queues.set(session_id, (q = { entries: [], paused: false, reason: null, sending: false, error: null, cwd: a.cwd, resumeAfterEdit: false }));
   if (!q) throw new QueueError("This session has no queue.");
@@ -74,7 +75,7 @@ export async function act(session_id: string, op: string, a: { id?: string; text
       // Undo of a remove: back at its place, and the queue pauses (as in Endless).
       if (!a.id || typeof a.text !== "string" || (!a.text.trim() && !a.attachments?.length)) throw new QueueError("Nothing to restore.");
       if (i >= 0) return;
-      const back: Entry = { id: a.id, text: a.text.trim(), ...(a.attachments?.length ? { attachments: a.attachments } : {}) };
+      const back: Entry = { id: a.id, text: a.text.trim(), agent: a.agent, model: a.model, ...(a.attachments?.length ? { attachments: a.attachments } : {}) };
       q.entries.splice(Math.min(Math.max(a.index ?? 0, 0), q.entries.length), 0, back);
       pause(q, "restored");
       break;
@@ -164,7 +165,7 @@ function tick() {
     const e = q.entries.shift()!;
     q.sending = true;
     save();
-    send({ cwd: q.cwd, session_id: id, text: e.text, attachments: e.attachments })
+    send({ cwd: q.cwd, session_id: id, text: e.text, attachments: e.attachments, agent: e.agent, model: e.model })
       .then(() => {
         q.error = null;
       })

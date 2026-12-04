@@ -8,7 +8,7 @@ control sessions remotely, and talk to them by voice.
 | Topic             | Decision                                                                                   |
 | ----------------- | ------------------------------------------------------------------------------------------ |
 | Session ownership | Daemon owns remote sessions (Claude Agent SDK) + a "take it with me" resume handoff, with a lock |
-| Agents in v1      | Claude Code only. Codex later.                                                             |
+| Agents in v1      | Claude Code + Codex, selectable models and explicit context handoffs.                                                             |
 | Build order       | 1. daemon + search → 3. voice on the Mac (talks to Claude Code) → 2. iOS remote control → voice in the iOS app |
 | Network (phase 2) | Tailscale (private, no server)                                                             |
 | Voice (phase 3)   | Like ChatGPT voice, but the agent is Claude Code: GPT-Live (client delegation) is only the voice; every task goes to Claude Code. A web page on the Mac first, later the iOS app |
@@ -701,7 +701,7 @@ New dependency (pnpm): a QR code package for `tether pair` (slice 1).
 
 ## Later
 
-- Index Codex sessions (`~/.codex/sessions`) and subagent sessions.
+- Index subagent sessions (native Codex session indexing is implemented).
 - Orca's passive Claude usage source (statusline), for terminal sessions.
 - Push updates from the daemon to the sidebar.
 
@@ -712,3 +712,60 @@ New dependency (pnpm): a QR code package for `tether pair` (slice 1).
 - Phase 2: does closing the Claude Code tab end its process? Does `tailscale serve` keep the Host
   header? Does an SDK host honour `remoteControlAtStartup`? (Step 2 tests these.)
 - Phase 3: iOS background audio with a locked screen (see `~/projects/talk/PLAN.md`).
+
+
+## Agent selection and context handoffs (2026-12-04)
+
+The web composer selects Claude Code or Codex and an optional model. `runner.ts` shares its run,
+permission, interrupt and event interface across `ClaudeRun` and `CodexRun`. Codex uses the local
+app-server over stdio (`codex-rpc.ts`), preserving its login, configuration, approval policy and
+sandbox defaults. Model names and agent choices live in the durable `session_models` table;
+queued entries also retain their selections. A model change closes an idle run and resumes the
+same native session. Codex models come from `model/list`; Claude offers aliases and custom IDs.
+
+Native Codex rollout files are indexed and translated for the conversation view by
+`codex-history.ts`. Claude file mutations are rejected for Codex histories because Codex also
+owns a separate metadata database. Open rollout files provide best-effort detection of other
+Codex owners; it is not a distributed ownership lock.
+
+`POST /sessions/:id/handoff {agent, model?}` explicitly starts a new session in the other agent
+with the same cwd and up to 60,000 characters of conversation context. The opening request is
+retained when older context is truncated. The source remains intact; the durable `handoffs`
+table records the relationship. Busy sessions, permission requests, external owners that are not idle, and queued
+messages prevent a handoff. An idle Claude Code panel may remain open: a cross-agent handoff
+reads its conversation and starts a distinct native session. This requires no successful response from the exhausted provider.
+There is no automatic provider fallback. Native resume IDs, reasoning state and approvals stay
+with their original agent. Text and voice use the same selection and queue.
+
+Verification: temporary histories and a fake app-server exercise selection validation, catalog
+lookup, Claude-to-Codex context transfer, permission denial, interrupt, queued model changes,
+native incremental indexing/tool results, file-operation guards and startup failure. No paid
+model requests are part of these tests. A real authenticated Codex app-server smoke check also completed an ephemeral, read-only turn
+that replied `TETHER_OK`, without saving a conversation. Browser access was unavailable, so visual
+appearance still needs an in-app check.
+
+Follow-up: the first rollout exposed a deployment mismatch: static page files were fresh but the
+running daemon still returned 404 for `/models` and `/handoff`. The client now surfaces that as an
+outdated service, preserving detailed server errors for other failures. Health reports API version
+and capabilities. The oversized agent/model form was replaced by one toolbar button and an
+anchored picker with provider tabs, selectable models, retry/error states and custom IDs. A pending
+cross-agent choice keeps drafts editable and shows a compact Continue/Cancel strip. The service
+update waits until running tasks and active queued messages finish.
+
+
+### Codex session names and internal histories (2026-12-04)
+
+Codex titles come from its native `threads` metadata (`name`, then `title`), opened read-only,
+with `session_index.jsonl` as a fallback. Name synchronization also runs when listing groups or
+opening a conversation, so a native rename does not require new rollout bytes. Explicit Tether
+names retain precedence. Leading environment and AGENTS instruction wrappers are excluded from
+Codex user text before indexing and display; a real request following a wrapper is retained.
+Rollouts whose header identifies a subagent, parent thread, or guardian review are excluded.
+Index schema version 7 rebuilds the derived rows so old setup-message titles and internal sessions
+are removed. Native histories, native metadata, archive choices and saved model/handoff settings
+are preserved. Regression coverage includes native renames with unchanged rollouts, clean
+fallback titles, custom-name precedence, and internal-session exclusion.
+
+Structured Codex question replies render as the person's answers instead of transport XML and
+internal question IDs. A tab on a filtered or removed session clears its cached conversation on
+404 and offers the session list, rather than leaving internal review text on screen.

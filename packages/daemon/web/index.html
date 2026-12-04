@@ -65,7 +65,7 @@
   <main id="scroller">
     <div id="conv">
       <div id="empty" class="empty">
-        <h2>Claude Code sessions</h2>
+        <h2>Your coding sessions</h2>
         <p>Choose a session on the left to read the full conversation. A session that is open in VS Code updates live.</p>
       </div>
     </div>
@@ -98,13 +98,40 @@
       <form id="form" class="box">
         <div id="ac" class="ac" role="listbox" aria-label="Suggestions" hidden></div>
         <div id="tray" class="tray" hidden></div>
-        <textarea id="text" rows="1" placeholder="Message Claude Code" autocomplete="off"></textarea>
+        <textarea id="text" rows="1" placeholder="Message your coding agent" autocomplete="off"></textarea>
+        <div id="handoffNotice" class="handoff-notice" hidden>
+          <span id="handoffText"></span>
+          <button type="button" id="handoff">Continue</button>
+          <button type="button" id="cancelHandoff" aria-label="Cancel agent switch">Cancel</button>
+        </div>
         <div class="bar">
           <button type="button" id="attach" class="round talk" title="Attach pictures or files (or paste, or drop them here)" aria-label="Attach pictures or files">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.4 11.6-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg>
           </button>
           <input type="file" id="files" multiple hidden>
-          <span id="status" class="status"></span>
+          <input type="hidden" id="agentPick" value="claude">
+          <input type="hidden" id="modelPick" value="">
+          <div id="modelControl" class="model-control">
+            <button type="button" id="modelTrigger" class="model-trigger" aria-haspopup="dialog" aria-expanded="false" aria-controls="modelMenu">
+              <span id="modelLabel">Claude Code</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+            </button>
+            <div id="modelMenu" class="model-menu" role="dialog" aria-label="Choose agent and model" hidden>
+              <div class="model-heading">Agent &amp; model</div>
+              <div class="model-agents" role="tablist" aria-label="Coding agent">
+                <button type="button" role="tab" id="agentTabClaude" data-agent="claude" aria-selected="true" aria-controls="modelList">Claude Code</button>
+                <button type="button" role="tab" id="agentTabCodex" data-agent="codex" aria-selected="false" aria-controls="modelList" tabindex="-1">Codex</button>
+              </div>
+              <div id="modelNote" class="model-note" role="status"></div>
+              <div id="modelList" class="model-list" role="tabpanel" aria-labelledby="agentTabClaude"></div>
+              <button type="button" id="customModelToggle" class="model-custom-toggle" aria-expanded="false" aria-controls="customModel">Use a model ID…</button>
+              <div id="customModel" class="model-custom" hidden>
+                <input id="customModelId" placeholder="Model ID" aria-label="Model ID" autocomplete="off" maxlength="200">
+                <button type="button" id="customModelApply">Use model</button>
+              </div>
+            </div>
+          </div>
+          <span class="bar-space"></span>
           <label class="vpick" title="Voice">
             <span class="sr">Voice</span>
             <select id="vpick"></select>
@@ -113,13 +140,14 @@
           <button type="button" id="talk" class="round talk" title="Talk (voice mode)" aria-label="Talk with voice" aria-pressed="false">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg>
           </button>
-          <button type="button" id="stop" class="round stop" title="Stop (Esc)" aria-label="Stop Claude Code" hidden>
+          <button type="button" id="stop" class="round stop" title="Stop (Esc)" aria-label="Stop the agent" hidden>
             <svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
           </button>
           <button type="submit" id="go" class="round go" title="Send (Enter)" aria-label="Send" disabled>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
           </button>
         </div>
+        <div id="status" class="status" role="status"></div>
       </form>
     </div>
   </footer>

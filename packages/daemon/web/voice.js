@@ -33,13 +33,13 @@ function post(path, body) {
 // id), onChange() (on and off), onNotice(text, isError).
 // native: the Mac's microphone and speaker through the daemon (the VS Code tab, where the page
 // cannot use the microphone); otherwise WebRTC from this page.
-export async function startVoice({ cwd, session_id, title, native }, h) {
+export async function startVoice({ cwd, session_id, title, native, agent, model }, h) {
   if (v) return;
   hooks = h;
   const me = (v = { session_id: session_id ?? null, native: !!native, meters: [], speaking: false, muted: false, level: 0, caption: { who: null, text: "" } });
   show("connecting");
   hooks.onChange?.();
-  if (native) return startNative(me, { cwd, session_id, title });
+  if (native) return startNative(me, { cwd, session_id, title, agent, model });
   try {
     me.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   } catch {
@@ -62,7 +62,7 @@ export async function startVoice({ cwd, session_id, title, native }, h) {
     me.dc.onmessage = (m) => onLive(me, JSON.parse(m.data));
     await pc.setLocalDescription(await pc.createOffer());
     await iceDone(pc);
-    const r = await post("/talk", { sdp: pc.localDescription.sdp, cwd, session_id: session_id ?? undefined, title, voice: chosenVoice() ?? undefined });
+    const r = await post("/talk", { sdp: pc.localDescription.sdp, cwd, session_id: session_id ?? undefined, title, agent, model, voice: chosenVoice() ?? undefined });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.message || `The daemon returned ${r.status}.`);
     if (v !== me) return post(`/talk/${j.talk_id}/close`);
@@ -74,9 +74,9 @@ export async function startVoice({ cwd, session_id, title, native }, h) {
   }
 }
 
-async function startNative(me, { cwd, session_id, title }) {
+async function startNative(me, { cwd, session_id, title, agent, model }) {
   try {
-    const r = await post("/talk", { native: true, cwd, session_id: session_id ?? undefined, title, voice: chosenVoice() ?? undefined });
+    const r = await post("/talk", { native: true, cwd, session_id: session_id ?? undefined, title, agent, model, voice: chosenVoice() ?? undefined });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.message || `The daemon returned ${r.status}.`);
     if (v !== me) return post(`/talk/${j.talk_id}/close`);

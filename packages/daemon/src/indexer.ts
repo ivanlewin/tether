@@ -3,6 +3,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { openSync, readSync, closeSync, statSync, readdirSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, basename } from "node:path";
+import { codexFiles, codexId, codexRecord, codexUserSession } from "./codex-history.ts";
+import { syncCodexTitles } from "./codex-titles.ts";
 import { parseLine } from "./parse.ts";
 import { resolveRepos } from "./repo.ts";
 
@@ -34,7 +36,7 @@ export function listSessionFiles(root = CLAUDE_PROJECTS): string[] {
 
 export function indexAll(db: DatabaseSync, root = CLAUDE_PROJECTS): IndexStats {
   const t0 = performance.now();
-  const files = listSessionFiles(root);
+  const files = [...listSessionFiles(root), ...codexFiles()];
   let files_indexed = 0;
   let messages_added = 0;
   for (const path of files) {
@@ -45,6 +47,7 @@ export function indexAll(db: DatabaseSync, root = CLAUDE_PROJECTS): IndexStats {
     }
   }
   pruneMissing(db, new Set(files));
+  syncCodexTitles(db);
   resolveRepos(db);
   return { files_seen: files.length, files_indexed, messages_added, ms: Math.round(performance.now() - t0) };
 }
@@ -57,7 +60,14 @@ export function indexFile(db: DatabaseSync, path: string): number | null {
   } catch {
     return null;
   }
-  const session_id = basename(path, ".jsonl");
+  const isCodex = basename(path).startsWith("rollout-");
+  const session_id = isCodex ? codexId(path) : basename(path, ".jsonl");
+  if (!session_id) return null;
+  if (isCodex && !codexUserSession(path)) {
+    deleteSession(db, session_id);
+    db.prepare("delete from files where path = ?").run(path);
+    return null;
+  }
   const prev = db.prepare("select * from files where path = ?").get(path) as FileRow | undefined;
   if (prev && prev.size === st.size && prev.mtime_ms === st.mtimeMs) return null;
 
@@ -69,7 +79,7 @@ export function indexFile(db: DatabaseSync, path: string): number | null {
       deleteSession(db, session_id);
       offset = 0;
     }
-    ensureSession(db, session_id, path);
+    ensureSession(db, session_id, path, isCodex ? "codex" : "claude");
     const { consumed, added } = readFrom(db, path, session_id, offset, st.size);
     db.prepare(
       `insert into files(path, session_id, size, mtime_ms, offset) values (?, ?, ?, ?, ?)
@@ -106,7 +116,14 @@ function readFrom(db: DatabaseSync, path: string, session_id: string, start: num
         const line = data.toString("utf8", lineStart, nl);
         consumed += nl + 1 - lineStart;
         lineStart = nl + 1;
-        const rec = parseLine(line);
+        let rec;
+        if (basename(path).startsWith("rollout-")) {
+          let raw;
+          try { raw = JSON.parse(line); } catch { continue; }
+          const normalized = codexRecord(raw, `${session_id}:${start + consumed}`, null);
+          if (raw.type === "session_meta") s.meta({ ts: raw.timestamp, cwd: raw.payload.cwd, git_branch: raw.payload.git?.branch ?? null, entrypoint: "codex" }, null, 0);
+          rec = normalized ? parseLine(JSON.stringify(normalized)) : null;
+        } else rec = parseLine(line);
         if (!rec) continue;
         if (rec.type === "ai_title") s.aiTitle(rec.title);
         else if (rec.type === "custom_title") s.customTitle(rec.title);
@@ -156,8 +173,8 @@ function setTitle(db: DatabaseSync, id: string, kind: "ai_title" | "custom_title
   db.prepare("insert into messages(session_id, role, kind, text) values (?, 'meta', ?, ?)").run(id, kind, title);
 }
 
-function ensureSession(db: DatabaseSync, id: string, path: string) {
-  db.prepare("insert into sessions(id, agent, path) values (?, 'claude', ?) on conflict(id) do update set path = excluded.path").run(id, path);
+function ensureSession(db: DatabaseSync, id: string, path: string, agent: string) {
+  db.prepare("insert into sessions(id, agent, path) values (?, ?, ?) on conflict(id) do update set path = excluded.path, agent = excluded.agent").run(id, agent, path);
 }
 
 function deleteSession(db: DatabaseSync, id: string) {

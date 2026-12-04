@@ -2,6 +2,8 @@
 // items for the web app. The file is read whole once, then only the bytes added since. See
 // DESIGN.md, "Web app".
 import { closeSync, openSync, readSync, statSync } from "node:fs";
+import { codexRecord } from "./codex-history.ts";
+import { basename } from "node:path";
 import { describeTool } from "./claude.ts";
 import { FILES_MARK } from "./attach.ts";
 
@@ -68,6 +70,10 @@ function add(c: Cache, line: string) {
     r = JSON.parse(line);
   } catch {
     return;
+  }
+  if (basename(c.path).startsWith("rollout-")) {
+    r = codexRecord(r, `codex:${c.order.length}`, c.order.at(-1) ?? null);
+    if (!r) return;
   }
   if (typeof r.uuid !== "string" || r.isSidechain) return;
   const keep = r.type === "user" || r.type === "assistant" || r.type === "system";

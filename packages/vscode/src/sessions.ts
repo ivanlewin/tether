@@ -7,6 +7,7 @@ const PENDING_KEY = "tether.pendingOpen";
 const PENDING_TTL_MS = 2 * 60 * 1000;
 
 export type Session = {
+  agent?: string;
   id: string;
   title: string;
   cwd: string | null;
@@ -93,6 +94,10 @@ export function workspaceContains(cwd: string): boolean {
 // Claude Code finds a session through the folder it ran in. A session from another folder opens
 // in a window for that folder; that window's Tether picks the pending session up on activation.
 export async function openSession(context: vscode.ExtensionContext, s: Session, where?: "here" | "window") {
+  if (s.agent === "codex") {
+    await vscode.env.openExternal(vscode.Uri.parse(`${daemonUrl()}/?session=${s.id}`));
+    return;
+  }
   if (!s.cwd || where === "here" || (where === undefined && workspaceContains(s.cwd))) {
     await openInClaude(s.id);
     return;

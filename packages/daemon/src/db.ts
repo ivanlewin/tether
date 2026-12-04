@@ -8,7 +8,7 @@ import { ensureArchiveTable } from "./archive.ts";
 export const DEFAULT_DB_PATH = join(homedir(), ".tether", "index.db");
 
 // Bump when the schema or the parse rules change: the index is rebuilt from the JSONL files.
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 7;
 
 export function openDb(path = DEFAULT_DB_PATH): DatabaseSync {
   mkdirSync(dirname(path), { recursive: true });

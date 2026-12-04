@@ -1,13 +1,13 @@
 # Tether
 
-Search the content of every Claude Code session on your Mac, from a VS Code sidebar, and ask about
-them by voice. Remote control from iOS comes next: see [DESIGN.md](DESIGN.md).
+Search Claude Code and Codex sessions on your Mac, choose an agent and model, and continue work
+by text or voice from a VS Code tab or browser. Remote control from iOS comes next: see [DESIGN.md](DESIGN.md).
 
 ## Parts
 
-- `packages/daemon`: indexes `~/.claude/projects/**/*.jsonl` into SQLite FTS5 (`~/.tether/index.db`)
+- `packages/daemon`: indexes `~/.claude/projects/**/*.jsonl` and `~/.codex/sessions/**/*.jsonl` into SQLite FTS5 (`~/.tether/index.db`)
   and serves a local HTTP API on `127.0.0.1:7433`. Node 24, TypeScript, no build step.
-  It also serves the web app at `/`: every Claude Code conversation, live, with text and voice.
+  It also serves the web app at `/`: conversations from both agents, with text and voice.
 - `packages/vscode`: the Tether sidebar. Opens a hit in the official Claude Code panel.
 
 ## Install (macOS)
@@ -37,6 +37,33 @@ After a change to the daemon code, restart it:
 ```sh
 launchctl kickstart -k gui/$(id -u)/dev.tether.daemon
 ```
+
+## Agents and models
+
+The model button beside the attachment icon opens a compact picker with **Claude Code** and
+**Codex** tabs. Choose **Default**, pick an available model, or use **Use a model ID…**. Claude suggestions
+use the `sonnet`, `opus`, and `haiku` aliases; Codex choices come from its own `model/list`
+catalog. Choices are saved per session, including messages waiting in the queue.
+
+Install and sign in to each CLI you want to use. Claude runs through the Claude Agent SDK;
+Codex runs through [`codex app-server`](https://learn.chatgpt.com/docs/app-server), using its own
+login and configuration. Coding tasks use those accounts; the OpenAI key below is for voice.
+
+To continue after a plan limit, stop the current task, finish or remove queued messages, choose a model under
+the other agent’s tab, and click **Continue** in the composer’s confirmation strip. Tether starts
+a new native session in the same folder with the opening request and recent conversation,
+including tool results (up to 60,000 characters). The original session stays intact. This is a
+context handoff; native session IDs, hidden reasoning, and permission decisions are not transferred.
+Switching is manual. Close a session in its original app before continuing it in Tether; Codex
+ownership detection uses open rollout files where available.
+
+Codex sessions can be read, searched, continued, and archived in Tether. Manage their names and
+files in Codex; Claude's rename/move/trash operations are blocked for Codex histories. Image
+messages can be sent to Codex, but historical Codex images currently appear as attachment counts.
+
+If a page is newer than the background service, the picker reports that Tether needs a restart
+instead of showing a generic model or handoff failure. Restart only after active work finishes:
+`launchctl kickstart -k gui/$(id -u)/dev.tether.daemon`, then reload the Tether tab.
 
 ## Voice
 
@@ -88,11 +115,13 @@ tether set-openai-key     # save the OpenAI key for voice in the Keychain
 
 ## Test without real data
 
-Never test on your real `~/.claude`. These variables point the daemon at a sandbox:
+Never test on your real `~/.claude` or `~/.codex`. These variables point the daemon at a sandbox:
 
 | Variable                  | Default                        |
 | ------------------------- | ------------------------------ |
 | `TETHER_CLAUDE_HOME`      | `~/.claude`                    |
+| `TETHER_CODEX_HOME`       | `~/.codex`                    |
+| `TETHER_CODEX_BIN`        | `codex` on PATH               |
 | `TETHER_DB`               | `~/.tether/index.db`           |
 | `TETHER_PORT`             | `7433`                         |
 | `TETHER_TRASH`            | `~/.Trash`                     |
@@ -100,4 +129,8 @@ Never test on your real `~/.claude`. These variables point the daemon at a sandb
 | `TETHER_VOICE`            | `marin`                        |
 | `TETHER_TRANSCRIBE_MODEL` | `gpt-transcribe`               |
 
-For example: `TETHER_CLAUDE_HOME=/tmp/sandbox TETHER_DB=/tmp/t.db TETHER_PORT=7498 tether serve`.
+For example: `TETHER_CLAUDE_HOME=/tmp/sandbox/claude TETHER_CODEX_HOME=/tmp/sandbox/codex TETHER_DB=/tmp/t.db TETHER_PORT=7498 tether serve`.
+
+Run `pnpm --filter @tether/daemon test` for integration tests using temporary histories and a fake
+Codex app-server; these tests make no model requests. `pnpm --filter @tether/daemon typecheck` and
+`pnpm --filter tether build` check the daemon and VS Code extension.

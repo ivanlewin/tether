@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { selectionOf } from "./selection.ts";
 import { probeCommands } from "./claude.ts";
 import { runCommands } from "./runner.ts";
 
@@ -30,6 +31,7 @@ function clean(list: { name: string; description?: string; argumentHint?: string
 
 // The session's own list when Tether runs it now; otherwise Claude Code's list for the folder.
 export async function commands(cwd: string, session_id?: string): Promise<Command[]> {
+  if (session_id && selectionOf(session_id).agent === "codex") return [];
   const live = session_id ? runCommands(session_id) : null;
   if (live) return clean(await live);
   const hit = commandCache.get(cwd);

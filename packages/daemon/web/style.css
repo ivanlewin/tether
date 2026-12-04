@@ -153,7 +153,7 @@ button { font: inherit; color: inherit; }
 .box { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 12px 10px 8px 16px; box-shadow: 0 1px 2px rgba(0,0,0,0.03), 0 6px 20px rgba(0,0,0,0.05); }
 .box:focus-within { border-color: var(--faint); }
 .box.off { opacity: 0.55; }
-#text { width: 100%; border: 0; outline: 0; resize: none; background: transparent; color: var(--fg); font: inherit; line-height: 1.5; max-height: 40vh; padding: 0; display: block; }
+#text { width: 100%; border: 0; outline: 0; resize: none; background: transparent; color: var(--fg); font: inherit; line-height: 1.5; min-height: 1.5em; max-height: 40vh; padding: 0; display: block; }
 .bar { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .status { flex: 1; font-size: 12.5px; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status.error { color: var(--err); }
@@ -438,6 +438,49 @@ body.answering .qcard.open-q { display: none; }
 
 /* A message that starts with a command: the command in front, in code type. */
 .msg-user .cmdname { font-family: var(--mono); font-size: 0.92em; color: var(--accent); }
+
+/* Agent/model selection belongs to the composer toolbar, beside attachments. */
+.bar-space { flex: 1; min-width: 0; }
+.model-control { position: relative; min-width: 0; max-width: 240px; flex: 0 1 auto; }
+.model-trigger { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-height: 32px; padding: 5px 7px; background: none; border: 0; border-radius: 8px; color: var(--muted); font-size: 12.5px; cursor: pointer; }
+.model-trigger > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-trigger svg { width: 13px; height: 13px; flex: none; }
+.model-trigger:hover, .model-trigger[aria-expanded="true"] { color: var(--fg); background: var(--sunk); }
+.model-trigger:disabled { opacity: .5; cursor: default; }
+.model-trigger:focus-visible, .model-menu button:focus-visible, .handoff-notice button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.model-menu { position: absolute; left: 0; bottom: calc(100% + 12px); z-index: 40; width: 300px; max-width: calc(100vw - 40px); max-height: min(480px, calc(100dvh - 180px)); overflow-y: auto; padding: 7px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--fg); box-shadow: 0 4px 12px #00000008, 0 16px 48px #0000001a; cursor: default; }
+.model-heading { padding: 5px 7px 9px; color: var(--muted); font-size: 11.5px; font-weight: 500; }
+.model-agents { display: flex; gap: 3px; padding: 3px; margin: 0 3px 6px; background: var(--sunk); border-radius: 9px; }
+.model-agents button { flex: 1; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 12px; cursor: pointer; }
+.model-agents button[aria-selected="true"] { background: var(--card); color: var(--fg); box-shadow: 0 1px 3px #00000012; font-weight: 500; }
+.model-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 9px 10px; min-height: 38px; border: 0; border-radius: 8px; background: none; text-align: left; font-size: 13px; cursor: pointer; }
+.model-option:hover, .model-option:focus-visible { background: var(--hover); }
+.model-option-text { display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
+.model-option-detail { font-size: 11.5px; color: var(--muted); }
+.model-check { visibility: hidden; color: var(--accent); font-size: 13px; }
+.model-option[aria-pressed="true"] .model-check { visibility: visible; }
+.model-note { display: grid; gap: 6px; padding: 8px 10px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.model-note:empty { display: none; }
+.model-error { color: var(--err); }
+.model-retry { border: 0; padding: 0; background: none; text-align: left; color: var(--fg); text-decoration: underline; font-size: 12px; cursor: pointer; }
+.model-custom-toggle { width: 100%; margin-top: 5px; padding: 9px 10px; border: 0; border-top: 1px solid var(--line); background: none; color: var(--muted); text-align: left; font-size: 12px; cursor: pointer; }
+.model-custom-toggle:hover { color: var(--fg); }
+.model-custom { display: flex; gap: 6px; padding: 4px 7px 7px; }
+.model-custom input { width: 0; flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); padding: 7px 8px; color: var(--fg); font: 12px var(--mono); }
+.model-custom button { border: 0; border-radius: 6px; background: var(--sunk); padding: 7px; font-size: 12px; cursor: pointer; }
+.handoff-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 9px; margin: 6px 5px 6px 0; background: var(--sunk); border-radius: 9px; font-size: 12px; color: var(--muted); }
+.handoff-notice > span { flex: 1; min-width: 150px; }
+.handoff-notice button { padding: 4px 8px; border: 0; border-radius: 6px; background: none; font-size: 12px; cursor: pointer; }
+.handoff-notice #handoff { color: var(--fg); background: var(--card); box-shadow: 0 1px 2px #0000000c; }
+.handoff-notice button:disabled { opacity: .5; cursor: default; }
+#status { white-space: normal; overflow-wrap: anywhere; overflow: visible; padding: 5px 6px 2px 0; }
+#status:empty { display: none; }
+@media (max-width: 640px) {
+  .model-control { max-width: 150px; }
+  .model-menu { left: -42px; }
+  .model-option, .model-agents button, .model-custom-toggle { min-height: 40px; }
+  .model-trigger { min-height: 40px; }
+}
 
 /* "Ask Claude" over a selection in the conversation. */
 .quote { position: fixed; z-index: 40; border: 1px solid var(--line); background: var(--card); color: var(--fg); font: inherit; font-size: 13px; padding: 5px 11px; border-radius: 9px; box-shadow: 0 4px 16px rgba(0,0,0,0.1); cursor: pointer; }

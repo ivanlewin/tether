@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { search, SESSION_COLUMNS, type SessionSummary, type SearchResult } from "./search.ts";
+import { syncCodexTitles } from "./codex-titles.ts";
 import { archivedIds } from "./archive.ts";
 
 export type Item = (SessionSummary | SearchResult) & { archived: boolean };
@@ -32,6 +33,7 @@ export type Group = {
 // Without a query: every session, newest first, groups by latest activity. With a query: the
 // matches, groups by their best hit. Archived sessions are listed apart, in the same order.
 export function groups(db: DatabaseSync, q?: string): { groups: Group[]; archived: Item[] } {
+  syncCodexTitles(db);
   const list: (SessionSummary | SearchResult)[] = q?.trim()
     ? search(db, q, { limit: 500 })
     : (db.prepare(`select ${SESSION_COLUMNS} from sessions s where s.message_count > 0 order by s.updated_at desc`).all() as SessionSummary[]);

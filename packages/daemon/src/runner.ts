@@ -3,6 +3,9 @@
 // writers fork a session (DESIGN.md, Phase 2 findings, 2). See DESIGN.md, "Web app".
 import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { codexHolder } from "./codex-history.ts";
+import { CodexRun } from "./codex.ts";
+import { rememberSelection, selectionOf, sessionLocation, type Agent, type Selection } from "./selection.ts";
 import { ClaudeRun, type Ask, type ClaudeEvent } from "./claude.ts";
 import { liveProcesses, type Live } from "./live.ts";
 import { VOICE_MARK } from "./transcript.ts";
@@ -15,7 +18,7 @@ const START_TIMEOUT_MS = 60_000;
 const GUARD_MS = 2000;
 const HANDOFF_WAIT_MS = 5000;
 
-export type RunState = { busy: boolean; asks: Ask[]; error: string | null };
+export type RunState = { agent: Agent; model: string | null; busy: boolean; asks: Ask[]; error: string | null };
 type Listener = (e: ClaudeEvent, state: RunState) => void;
 
 export class RunError extends Error {
@@ -47,7 +50,8 @@ into text for you, and it speaks your replies to them in its own words. For thos
 const watchers = new Map<string, Set<Listener>>();
 
 class Run {
-  claude: ClaudeRun;
+  claude: ClaudeRun | CodexRun;
+  selection: { agent: Agent; model?: string };
   cwd: string;
   id: string | null;
   asks = new Map<string, Ask>();
@@ -56,13 +60,17 @@ class Run {
   private guard: NodeJS.Timeout;
   private started: Promise<string>;
 
-  constructor(cwd: string, resume: string | undefined) {
+  constructor(cwd: string, resume: string | undefined, selection: { agent: Agent; model?: string }) {
+    this.selection = selection;
     this.cwd = cwd;
     this.id = resume ?? null;
     let ok!: (id: string) => void, fail!: (e: Error) => void;
     this.started = new Promise<string>((a, b) => ((ok = a), (fail = b)));
+    void this.started.catch(() => {});
     if (resume) ok(resume);
-    this.claude = new ClaudeRun({
+    const Backend = selection.agent === "codex" ? CodexRun : ClaudeRun;
+    this.claude = new Backend({
+      model: selection.model,
       cwd,
       resume,
       appendSystemPrompt: TETHER_PROMPT,
@@ -73,7 +81,7 @@ class Run {
           ok(e.session_id);
         }
         if (e.type === "error") this.error = e.message;
-        if (e.type === "closed") fail(new RunError("closed", this.error ?? "Claude Code ended before the session started."));
+        if (e.type === "closed") fail(new RunError("closed", this.error ?? "The agent ended before the session started."));
         if (e.type === "busy") this.error = null;
         if (e.type === "ask") this.asks.set(e.ask.id, e.ask);
         if (e.type === "asked") this.asks.delete(e.id);
@@ -82,6 +90,7 @@ class Run {
         if (e.type === "busy") this.disarmIdle();
         if (e.type === "closed") {
           clearInterval(this.guard);
+          this.disarmIdle();
           this.onClosed();
         }
         const state = this.state();
@@ -98,14 +107,17 @@ class Run {
   onClosed = () => {};
 
   state(): RunState {
-    return { busy: this.claude.busy, asks: [...this.asks.values()], error: this.error };
+    return { agent: this.selection.agent, model: this.selection.model ?? null, busy: this.claude.busy, asks: [...this.asks.values()], error: this.error };
   }
 
-  sessionId(): Promise<string> {
-    return Promise.race([
-      this.started,
-      new Promise<string>((_, b) => setTimeout(() => b(new RunError("start_timeout", "Claude Code did not start in time.")), START_TIMEOUT_MS)),
-    ]);
+  async sessionId(): Promise<string> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([this.started, new Promise<string>((_, reject) => {
+        timer = setTimeout(() => reject(new RunError("start_timeout", "The agent did not start in time.")), START_TIMEOUT_MS);
+      })]);
+    } catch (e) { this.claude.close(); throw e; }
+    finally { clearTimeout(timer); }
   }
 
   private armIdle() {
@@ -130,11 +142,20 @@ export function getRun(session_id: string): Run | undefined {
 // The Claude Code process that holds a session, when it is not one of the daemon's runs.
 export function heldBy(session_id: string): Live | null {
   if (runs.has(session_id)) return null;
+  if (selectionOf(session_id).agent === "codex") {
+    const location = sessionLocation(session_id);
+    return location ? codexHolder(location.path, session_id, location.cwd) : null;
+  }
   return liveProcesses().find((x) => x.session_id === session_id) ?? null;
 }
 
 // A Claude Code that the person uses directly: the VS Code panel or a terminal.
 function otherHolder(session_id: string): Live | null {
+  const run = runs.get(session_id);
+  if (run?.claude instanceof CodexRun) {
+    const location = sessionLocation(session_id);
+    return location ? codexHolder(location.path, session_id, location.cwd, run.claude.pid) : null;
+  }
   return liveProcesses().find((x) => x.session_id === session_id && (x.entrypoint === "claude-vscode" || x.entrypoint === "cli")) ?? null;
 }
 
@@ -143,6 +164,7 @@ function otherHolder(session_id: string): Live | null {
 // back when they open it again in VS Code. A terminal session is not ended: the terminal is the
 // person's own window.
 async function takeOver(p: Live): Promise<void> {
+  if (p.entrypoint === "codex") throw new RunError("held", "This session is open in Codex. Close it there first.");
   if (p.entrypoint !== "claude-vscode") throw new RunError("held", "This session is open in a terminal. Close it there first.");
   if (p.status !== "idle") throw new RunError("held", "Claude Code works on this session in VS Code. Send when it finishes.");
   // The pid comes from a file: make sure that it is still Claude Code before it gets a signal.
@@ -168,22 +190,35 @@ async function takeOver(p: Live): Promise<void> {
 
 // Sends a message to a session (resumed when needed), or starts a new session in `cwd`.
 // Returns the session id. `attachments`: pictures and files from attach.ts.
-export async function send(opts: { cwd: string; session_id?: string; text: string; attachments?: Attachment[] }): Promise<string> {
+export async function send(opts: { cwd: string; session_id?: string; text: string; attachments?: Attachment[] } & Selection): Promise<string> {
   if (!opts.text.trim() && !opts.attachments?.length) throw new RunError("bad_request", "The message is empty.");
+  const previous = selectionOf(opts.session_id);
+  const selection = { agent: opts.agent ?? previous.agent, model: opts.model === undefined ? previous.model : opts.model || undefined };
+  if (opts.session_id && selection.agent !== previous.agent) throw new RunError("bad_request", "Use Continue with to switch agents and carry context into a new session.");
   const text = content(opts.text, opts.attachments ?? []);
   if (!existsSync(opts.cwd)) throw new RunError("no_folder", `${opts.cwd} does not exist.`);
   if (opts.session_id) {
     const other = heldBy(opts.session_id);
     if (other) await takeOver(other);
     let run = runs.get(opts.session_id);
-    if (!run) run = track(new Run(opts.cwd, opts.session_id), opts.session_id);
+    if (run && run.selection.model !== selection.model) {
+      if (run.claude.busy || run.asks.size) throw new RunError("held", "Wait for the current turn before changing models.");
+      run.claude.close();
+      const deadline = Date.now() + HANDOFF_WAIT_MS;
+      while (runs.get(opts.session_id) === run && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+      if (runs.get(opts.session_id) === run) throw new RunError("held", "The previous model is still closing. Try again.");
+      run = undefined;
+    }
+    if (!run) run = track(new Run(opts.cwd, opts.session_id, selection), opts.session_id);
+    rememberSelection(opts.session_id, selection);
     run.claude.send(text);
     return opts.session_id;
   }
-  const run = new Run(opts.cwd, undefined);
+  const run = new Run(opts.cwd, undefined, selection);
   run.claude.send(text);
   const id = await run.sessionId();
   track(run, id);
+  rememberSelection(id, selection);
   return id;
 }
 

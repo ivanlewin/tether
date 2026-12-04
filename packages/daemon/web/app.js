@@ -1,4 +1,6 @@
 // Tether web app: Claude Code sessions in the browser. See DESIGN.md, "Web app".
+import { createModelPicker } from "/web/model-picker.js";
+import { readApiResponse } from "/web/api.js";
 import { markdown, codeBlock } from "/web/md.js";
 import { richText } from "/web/editor.js";
 import { startVoice, stopVoice, voiceOn, voiceSession, toggleMute, chosenVoice, chooseVoice } from "/web/voice.js";
@@ -78,20 +80,20 @@ function iconButton(kind, label, onclick) {
   return b;
 }
 
-const sessionOf = (x) => ({ id: x.id, title: x.title, cwd: x.cwd ?? null, repo_root: x.repo_root ?? null, git_branch: x.git_branch ?? null, updated_at: x.updated_at ?? null });
+const sessionOf = (x) => ({ agent: x.agent, id: x.id, title: x.title, cwd: x.cwd ?? null, repo_root: x.repo_root ?? null, git_branch: x.git_branch ?? null, updated_at: x.updated_at ?? null });
 
 function sessionItems(x) {
   const s = { session: sessionOf(x) };
   return [
-    { label: "Open in Claude Code", run: () => listAct("openInClaude", s) },
-    { label: "Open in Claude Code, new window", run: () => listAct("openInNewWindow", s) },
+    ...(x.agent === "codex" ? [] : [{ label: "Open in Claude Code", run: () => listAct("openInClaude", s) },
+    { label: "Open in Claude Code, new window", run: () => listAct("openInNewWindow", s) }]),
     null,
-    { label: "Rename…", run: () => listAct("rename", s) },
-    { label: "Move to another folder…", run: () => listAct("move", s) },
+    ...(x.agent === "codex" ? [] : [{ label: "Rename…", run: () => listAct("rename", s) },
+    { label: "Move to another folder…", run: () => listAct("move", s) }]),
     x.archived ? { label: "Unarchive", run: () => listAct("unarchive", s) } : { label: "Archive", run: () => listAct("archive", s) },
     { label: "Copy session id", run: () => listAct("copyId", s) },
     null,
-    { label: "Move to Trash…", danger: true, run: () => listAct("trash", s) },
+    ...(x.agent === "codex" ? [] : [{ label: "Move to Trash…", danger: true, run: () => listAct("trash", s) }]),
   ];
 }
 
@@ -99,8 +101,8 @@ function sessionActs(a, x) {
   const s = { session: sessionOf(x) };
   const box = el("span", "racts");
   box.append(
-    iconButton("rename", "Rename", () => listAct("rename", s)),
-    iconButton("move", "Move to another folder", () => listAct("move", s)),
+    ...(x.agent === "codex" ? [] : [iconButton("rename", "Rename", () => listAct("rename", s)),
+    iconButton("move", "Move to another folder", () => listAct("move", s))]),
     x.archived ? iconButton("unarchive", "Unarchive", () => listAct("unarchive", s)) : iconButton("archive", "Archive", () => listAct("archive", s)),
     iconButton("more", "More actions", (e) => popMenu(sessionItems(x), e.currentTarget)),
   );
@@ -422,13 +424,46 @@ let pending = []; // messages sent and not yet in the transcript
 let queue = null; // the messages that wait their turn (the daemon's queue.ts): { entries, paused, reason, sending, error }
 let startedIn = null; // the folder of a session that this page started (the index may not know it yet)
 
+const agentPick = $("agentPick"), modelPick = $("modelPick");
+let switching = false;
+const agentName = () => agentPick.value === "codex" ? "Codex" : "Claude Code";
+const selection = () => ({ agent: agentPick.value, model: modelPick.value.trim() });
+const changingAgent = () => !!sess && agentPick.value !== sess.agent;
+const modelPicker = createModelPicker((selected) => {
+  agentPick.value = selected.agent;
+  modelPick.value = selected.model;
+  setStatus(""); compose();
+}, () => newCwd || sess?.cwd || startedIn);
+function selectAgent(agent, model = "") {
+  agentPick.value = agent || "claude";
+  modelPick.value = model;
+  modelPicker.setSelection(agentPick.value, model);
+}
+$("cancelHandoff").onclick = () => { selectAgent(sess?.agent || "claude", sess?.model || ""); setStatus(""); compose(); };
+$("handoff").onclick = async () => {
+  if (!current || switching) return;
+  switching = true; compose();
+  setStatus(`Continuing with ${agentName()}…`);
+  try {
+    const source = current;
+    const r = await post(`/sessions/${source}/handoff`, selection());
+    const j = await readApiResponse(r, "Could not switch agents");
+    if (current === source) open(j.session_id, true);
+    loadGroups();
+  } catch (e) { setStatus(e.message, true); }
+  finally { switching = false; compose(); }
+};
+
 function open(id, push, replace) {
   if (push) history[replace ? "replaceState" : "pushState"](null, "", `/?session=${id}`);
   // The voice talks to one session; it ends when another one opens.
   if (voiceOn() && voiceSession() !== id) stopVoice();
   saveDraft();
+  modelPicker.close();
   current = id;
   newCwd = null;
+  // Measure the draft only after layout exists; hidden textareas report scrollHeight = 0.
+  $("composer").hidden = false;
   loadDraft();
   closeFind();
   $("findBtn").hidden = false;
@@ -441,7 +476,6 @@ function open(id, push, replace) {
   nodes.clear();
   firstId = null;
   conv.replaceChildren();
-  $("composer").hidden = false;
   setStatus("");
   compose();
   $("title").textContent = "Loading…";
@@ -455,11 +489,34 @@ function open(id, push, replace) {
   es.addEventListener("run", (m) => { run = JSON.parse(m.data); refreshAllSteps(); compose(); });
   es.addEventListener("queue", (m) => { queue = JSON.parse(m.data); renderQueue(); compose(); });
   es.addEventListener("error", (m) => { if (m.data) setStatus(JSON.parse(m.data).message, true); });
-  es.onerror = () => { if (es.readyState === EventSource.CLOSED) $("where").textContent = "The live connection closed."; };
+  const stream = es;
+  stream.onerror = async () => {
+    if (stream.readyState !== EventSource.CLOSED || es !== stream || current !== id) return;
+    $("where").textContent = "The live connection closed.";
+    const response = await fetch(`/sessions/${id}/transcript`).catch(() => null);
+    if (response?.status !== 404 || es !== stream || current !== id) return;
+    // A tab can still hold a session removed by an index migration or filtering rule.
+    saveDraft();
+    stream.close(); es = null;
+    sess = null; act = null; run = null; pending = [];
+    nodes.clear(); conv.replaceChildren();
+    const empty = el("div", "empty");
+    empty.append(el("h2", null, "Choose a conversation"), el("p", null, "This session is no longer available. Choose a conversation from the session list."));
+    conv.appendChild(empty);
+    $("composer").hidden = true;
+    $("findBtn").hidden = true;
+    $("title").textContent = "Choose a session";
+    $("where").textContent = "";
+    $("act").hidden = true;
+    document.title = "Tether";
+    loadGroups();
+  };
 }
 
 function header(s) {
+  const changed = sess?.id !== s.id;
   sess = s;
+  if (changed) selectAgent(s.agent, s.model || "");
   $("title").textContent = s.title;
   document.title = `${s.title} · Tether`;
   const branch = s.git_branch && !(s.cwd || "").endsWith("/" + s.git_branch) ? s.git_branch : null;
@@ -470,7 +527,7 @@ function setActivity(a) {
   const p = $("act");
   p.hidden = false;
   p.className = "pill " + (a?.status || "");
-  const where = { "claude-vscode": "VS Code", cli: "a terminal", "sdk-ts": "Tether", "sdk-py": "an SDK app" }[a?.entrypoint] || "Claude Code";
+  const where = { "claude-vscode": "VS Code", cli: "a terminal", "sdk-ts": "Tether", "sdk-py": "an SDK app", codex: "Codex" }[a?.entrypoint] || "Claude Code";
   p.textContent = !a ? "Not running" : a.status === "busy" ? `Working in ${where}` : a.status === "waiting" ? `Waiting for you in ${where}` : `Open in ${where}`;
   act = a;
   for (const f of conv.querySelectorAll(".foot.waiting")) f.textContent = waitingText();
@@ -973,18 +1030,28 @@ function compose() {
   h.hidden = !other;
   if (handoff) h.textContent = "This session is open in VS Code. When you send, it continues here and stops in VS Code. Open it again in VS Code to continue there.";
   else if (held && act.entrypoint === "claude-vscode") h.textContent = "Claude Code works on this session in VS Code. A message you send waits in the queue, and goes here when it finishes there.";
-  else if (held) h.textContent = `This session is open in ${act.entrypoint === "cli" ? "a terminal" : "another Claude Code"}. A message you send waits in the queue until you close it there.`;
+  else if (held) h.textContent = `This session is open in ${act.entrypoint === "codex" ? "Codex" : act.entrypoint === "cli" ? "a terminal" : "another Claude Code"}. A message you send waits in the queue until you close it there.`;
   form.classList.remove("off");
   text.disabled = false;
   const busy = !!run?.busy;
+  const change = changingAgent();
+  text.disabled = switching || (!newCwd && !sess);
+  modelPicker.setDisabled(switching || voiceOn());
+  $("handoffNotice").hidden = !change;
+  $("handoffText").textContent = `Continue this conversation in ${agentName()}`;
+  $("handoff").textContent = switching ? "Starting…" : "Continue";
+  $("cancelHandoff").disabled = switching;
+  $("handoff").disabled = switching || busy || !!run?.asks?.length || (!!act && act.status !== "idle") || !!queue?.entries.length || !!queue?.sending || voiceOn();
+  $("handoff").title = "Starts a new session with the recent conversation and the same working folder";
+  text.placeholder = `Message ${agentName()}`;
   sendOrStop();
   const talk = $("talk");
   talk.setAttribute("aria-pressed", String(voiceOn()));
-  talk.disabled = !voiceOn() && (!!held || !(newCwd || sess?.cwd || startedIn));
+  talk.disabled = !voiceOn() && (switching || change || !!held || !(newCwd || sess?.cwd || startedIn));
   talk.title = voiceOn() ? "End the voice" : "Talk (voice mode)";
-  if (!held && !$("status").classList.contains("error")) setStatus(run?.asks?.length ? "Claude Code waits for your answer." : "");
+  if (!held && !$("status").classList.contains("error")) setStatus(run?.asks?.length ? `${agentName()} waits for your answer.` : "");
   updateWorking();
-  if (run?.error) setStatus(run.error, true);
+  if (run?.error && !switching && !change && !$("status").classList.contains("error")) setStatus(run.error, true);
   renderAsks(run?.asks || []);
 }
 
@@ -1020,7 +1087,7 @@ document.addEventListener("keydown", (e) => {
 // A click on an empty part of the message box (its bar, its padding) puts the cursor in the text.
 form.addEventListener("mousedown", (e) => {
   if (e.button !== 0 || text.contains(e.target)) return;
-  if (e.target.closest("button, a, input, select, textarea, label, .chip, .ac, [role=option]")) return;
+  if (e.target.closest("button, a, input, select, textarea, label, .chip, .ac, .model-control, [role=option]")) return;
   e.preventDefault();
   if (document.activeElement !== text) {
     text.focus();
@@ -1179,6 +1246,7 @@ async function acLoad(t, cwd) {
   let items = [];
   try {
     if (t.kind === "cmd") {
+      if (agentPick.value === "codex") return acClose();
       const key = cwd + "\0" + (newCwd ? "" : current || "");
       if (!cmdCache.has(key)) {
         acShow(t, null); // "Loading…" the first time (Claude Code starts to tell its list)
@@ -1396,7 +1464,7 @@ function sendOrStop() {
   const stopNow = working && !canSend();
   $("stop").hidden = !stopNow;
   $("go").hidden = stopNow;
-  $("go").disabled = text.disabled || !canSend();
+  $("go").disabled = text.disabled || changingAgent() || !canSend();
   const tip = working ? "Add to the queue (Enter)" : "Send (Enter)";
   $("go").title = tip;
   $("go").setAttribute("aria-label", working ? "Add to the queue" : "Send");
@@ -1613,7 +1681,7 @@ function talk() {
   setStatus("");
   startVoice(
     // VS Code tabs cannot use the microphone: there the daemon uses the Mac's own (macaudio.ts).
-    { cwd, session_id: newCwd ? undefined : current, title: sess?.title, native: EMBED === "vscode" },
+    { ...selection(), cwd, session_id: newCwd ? undefined : current, title: sess?.title, native: EMBED === "vscode" },
     {
       onChange: compose,
       onNotice: (msg, isError) => setStatus(msg, isError),
@@ -1731,7 +1799,7 @@ async function stop() {
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const msg = text.value.trim();
-  if ((!msg && !atts.length) || text.disabled) return;
+  if ((!msg && !atts.length) || text.disabled || changingAgent()) return;
   const cwd = newCwd || sess?.cwd || startedIn;
   if (!cwd) return setStatus("The folder of this session is not known yet. Try again in a moment.", true);
   if (atts.some((a) => a.state === "up")) {
@@ -1747,7 +1815,7 @@ form.addEventListener("submit", async (e) => {
   saveDraft();
   // A message that will wait shows in the queue, not in the conversation.
   const waits = !newCwd && queueLikely();
-  setStatus(newCwd ? "Starting Claude Code…" : !waits && act && !run ? "Moving the session from VS Code…" : "");
+  setStatus(newCwd ? `Starting ${agentName()}…` : !waits && act && !run ? "Moving the session from VS Code…" : "");
   const bubble = userMessage(msg, sent.filter((a) => a.url).map((a) => a.url), sent.filter((a) => !a.url).map((a) => ({ name: a.name })));
   bubble.classList.add("pending");
   const show = () => {
@@ -1765,7 +1833,7 @@ form.addEventListener("submit", async (e) => {
     expecting = Date.now();
     updateWorking();
   }
-  const r = await post("/run", { cwd, session_id: newCwd ? undefined : current, text: msg, attachments: sent.map((a) => a.id) }).catch(() => null);
+  const r = await post("/run", { cwd, session_id: newCwd ? undefined : current, text: msg, attachments: sent.map((a) => a.id), ...selection() }).catch(() => null);
   const j = r ? await r.json().catch(() => ({})) : { message: "The Tether daemon does not answer." };
   if (!r?.ok) {
     expecting = 0;
@@ -1825,19 +1893,20 @@ function newSession(cwd, push) {
   closeFind();
   $("findBtn").hidden = true;
   newCwd = cwd;
+  // Measure the draft only after layout exists; hidden textareas report scrollHeight = 0.
+  $("composer").hidden = false;
   loadDraft();
   renderGroups();
   nodes.clear();
   conv.replaceChildren();
   const empty = el("div", "empty");
   empty.id = "empty";
-  empty.append(el("h2", null, "New session"), el("p", null, `Claude Code starts in ${home(cwd)} when you send the first message.`));
+  empty.append(el("h2", null, "New session"), el("p", null, `Your selected agent starts in ${home(cwd)} when you send the first message.`));
   conv.appendChild(empty);
   $("title").textContent = "New session";
   document.title = "New session · Tether";
   $("where").textContent = home(cwd);
   $("act").hidden = true;
-  $("composer").hidden = false;
   setStatus("");
   compose();
   text.focus();
@@ -2008,7 +2077,7 @@ function renderQueue() {
           const u = { entry: e, index: i, session: current, cwd: sess?.cwd || startedIn };
           showToast("Queued message removed", "Undo", async () => {
             if (u.session !== current) return;
-            await queueOp("restore", { id: u.entry.id, text: u.entry.text, attachments: u.entry.attachments, index: u.index, cwd: u.cwd }, "Message restored. Queue paused");
+            await queueOp("restore", { agent: u.entry.agent, model: u.entry.model, id: u.entry.id, text: u.entry.text, attachments: u.entry.attachments, index: u.index, cwd: u.cwd }, "Message restored. Queue paused");
           });
         }
       }, !!editing),
@@ -2119,10 +2188,10 @@ function askCard(a) {
   const box = el("div", "ask");
   const reply = (body) => post(`/sessions/${current}/answer`, { ask_id: a.id, ...body });
   if (a.kind === "permission") {
-    box.append(el("div", "q", `Claude Code asks to use ${toolName(a.tool)}`), el("div", "what", a.what.replace(/`/g, "")));
+    box.append(el("div", "q", `${agentName()} asks to use ${toolName(a.tool)}`), el("div", "what", a.what.replace(/`/g, "")));
     const why = el("input");
     why.type = "text";
-    why.placeholder = "Optional: tell Claude what to do instead";
+    why.placeholder = "Optional: tell the agent what to do instead";
     const yes = el("button", "btn primary", "Allow"), no = el("button", "btn", "Deny");
     yes.onclick = () => reply({ allow: true });
     no.onclick = () => reply({ allow: false, text: why.value.trim() || undefined });
