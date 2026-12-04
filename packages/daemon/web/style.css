@@ -431,3 +431,7 @@ body.answering .qcard.open-q { display: none; }
 .codebox .copy:hover { color: var(--fg); }
 .codebox .copy.done { color: var(--ok); }
 @media (hover: none) { .codebox .copy { opacity: 1; } }
+
+/* The whole message box takes a click into its text; buttons keep their own cursor. */
+#form { cursor: text; }
+#form button, #form label, #form select, #form .chip { cursor: pointer; }

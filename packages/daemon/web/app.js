@@ -1011,6 +1011,17 @@ document.addEventListener("keydown", (e) => {
   text.setSelectionRange(end, end);
 });
 
+// A click on an empty part of the message box (its bar, its padding) puts the cursor in the text.
+form.addEventListener("mousedown", (e) => {
+  if (e.button !== 0 || e.target === text) return;
+  if (e.target.closest("button, a, input, select, textarea, label, .chip, .ac, [role=option]")) return;
+  e.preventDefault();
+  if (document.activeElement !== text) {
+    text.focus();
+    text.setSelectionRange(text.value.length, text.value.length);
+  }
+});
+
 // --- drafts --------------------------------------------------------------------------------------
 // What is in the message box and not sent stays in this browser, one draft per session (and one
 // per folder for a new session), so a closed window or a reload does not lose it. Sending clears it.
