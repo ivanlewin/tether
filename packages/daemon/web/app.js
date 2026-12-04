@@ -1115,14 +1115,14 @@ async function acLoad(t, cwd) {
       }
       const all = await cmdCache.get(key);
       const q = t.query.toLowerCase();
-      const rank = (c) => (c.name.toLowerCase().startsWith(q) ? 0 : c.name.toLowerCase().includes(q) ? 1 : c.description.toLowerCase().includes(q) ? 2 : 9);
+      const rank = (c) => cmdScore(c, q);
       // Your own skills (user and project) first, then Claude Code's commands, then plugin skills
       // ("plugin:skill"). Grouped when nothing is typed; one list, best match first, when something is.
       const kind = (c) => (c.builtin ? 1 : c.name.includes(":") ? 2 : 0);
       const GROUP = ["Your skills", "Commands", "Plugins"];
       items = all
         .map((c) => [rank(c), c])
-        .filter(([r]) => r < 9)
+        .filter(([r]) => r < Infinity)
         .sort((a, b) => (q ? a[0] - b[0] : 0) || kind(a[1]) - kind(b[1]) || a[1].name.localeCompare(b[1].name))
         .slice(0, q ? 80 : 1000)
         .map(([, c]) => ({ label: "/" + c.name, hint: c.hint, desc: c.description, group: q ? "Commands and skills" : GROUP[kind(c)], icon: c.builtin ? "cmd" : "skill", insert: "/" + c.name + " " }));
@@ -1141,6 +1141,65 @@ async function acLoad(t, cwd) {
   const now = acToken();
   if (!now || now.kind !== t.kind || now.from !== t.from) return acClose();
   acShow(now, items);
+}
+
+// How well a command matches what the person typed: lower is better, Infinity is no match.
+// Hyphens and colons do not count ("updatebranch" finds "update-branch"), the part after
+// "plugin:" counts alone, and small typos are forgiven (a letter missing, extra, wrong or swapped).
+const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+// The letters of q in order in s, close together: the shortest stretch of s that holds them is
+// at most a third longer than q. Returns that stretch's length, or 0.
+function inOrder(s, q) {
+  let best = 0;
+  for (let start = s.indexOf(q[0]); start >= 0; start = s.indexOf(q[0], start + 1)) {
+    let i = 0, j = start;
+    for (; j < s.length && i < q.length; j++) if (s[j] === q[i]) i++;
+    if (i === q.length && (!best || j - start < best)) best = j - start;
+  }
+  return best && best <= Math.ceil(q.length * 1.34) ? best : 0;
+}
+
+// Edits from a to b (insert, delete, change, swap two letters), stopping early above max.
+function edits(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev2 = null, prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    let low = i;
+    for (let j = 1; j <= b.length; j++) {
+      let d = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (prev2 && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d = Math.min(d, prev2[j - 2] + 1);
+      row.push(d);
+      low = Math.min(low, d);
+    }
+    if (low > max) return max + 1;
+    prev2 = prev;
+    prev = row;
+  }
+  return prev[b.length];
+}
+
+function cmdScore(c, typed) {
+  const q = norm(typed);
+  if (!q) return 0;
+  const names = [norm(c.name), norm(c.name.split(":").pop())];
+  if (names.some((n) => n === q)) return -1;
+  if (names.some((n) => n.startsWith(q))) return 0;
+  if (names.some((n) => n.includes(q))) return 1;
+  const tol = q.length <= 3 ? 0 : q.length <= 6 ? 1 : 2;
+  if (tol) {
+    let best = tol + 1;
+    // Against the start of the name (the person is still typing) and the whole name.
+    for (const n of names) for (const len of [q.length - 1, q.length, q.length + 1, n.length]) if (len > 0) best = Math.min(best, edits(q, n.slice(0, len), tol));
+    if (best <= tol) return 2 + best / 10;
+  }
+  if (q.length >= 4) {
+    const span = Math.min(...names.map((n) => inOrder(n, q) || Infinity));
+    if (span < Infinity) return 3 + (span - q.length) / 10;
+  }
+  if (typed.length >= 3 && c.description.toLowerCase().includes(typed.toLowerCase())) return 4;
+  return Infinity;
 }
 
 const AC_ICON = {
