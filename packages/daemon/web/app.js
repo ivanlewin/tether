@@ -425,7 +425,10 @@ function open(id, push, replace) {
   if (push) history[replace ? "replaceState" : "pushState"](null, "", `/?session=${id}`);
   // The voice talks to one session; it ends when another one opens.
   if (voiceOn() && voiceSession() !== id) stopVoice();
+  saveDraft();
   current = id;
+  newCwd = null;
+  loadDraft();
   closeFind();
   $("findBtn").hidden = false;
   newCwd = null;
@@ -1008,6 +1011,49 @@ document.addEventListener("keydown", (e) => {
   text.setSelectionRange(end, end);
 });
 
+// --- drafts --------------------------------------------------------------------------------------
+// What is in the message box and not sent stays in this browser, one draft per session (and one
+// per folder for a new session), so a closed window or a reload does not lose it. Sending clears it.
+// Attachments are not kept.
+
+const DRAFT = "tether.draft.";
+const DRAFT_DAYS = 30;
+let draftFor = null, draftTimer = null;
+
+const draftKey = () => (current ? DRAFT + current : newCwd ? DRAFT + "new:" + newCwd : null);
+
+function saveDraft() {
+  clearTimeout(draftTimer);
+  if (!draftFor) return;
+  try {
+    if (text.value.trim()) localStorage.setItem(draftFor, JSON.stringify({ text: text.value, at: Date.now() }));
+    else localStorage.removeItem(draftFor);
+  } catch {}
+}
+
+function loadDraft() {
+  draftFor = draftKey();
+  let d = null;
+  try { d = draftFor && JSON.parse(localStorage.getItem(draftFor) || "null"); } catch {}
+  text.value = d?.text ?? "";
+  grow();
+}
+
+text.addEventListener("input", () => {
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(saveDraft, 300);
+});
+addEventListener("pagehide", saveDraft);
+document.addEventListener("visibilitychange", () => { if (document.hidden) saveDraft(); });
+// Old drafts go away.
+try {
+  for (const k of Object.keys(localStorage)) {
+    if (!k.startsWith(DRAFT)) continue;
+    const d = JSON.parse(localStorage.getItem(k) || "null");
+    if (!d?.at || Date.now() - d.at > DRAFT_DAYS * 86400000) localStorage.removeItem(k);
+  }
+} catch {}
+
 // --- completion ----------------------------------------------------------------------------------
 // As in Claude Code: "/" at the start for commands and skills, "@" for the files and folders of the
 // session's folder (Claude Code attaches the file), and "~/", "./" or "/…" for any path. The daemon
@@ -1548,6 +1594,7 @@ form.addEventListener("submit", async (e) => {
   renderTray();
   text.value = "";
   grow();
+  saveDraft();
   // A message that will wait shows in the queue, not in the conversation.
   const waits = !newCwd && queueLikely();
   setStatus(newCwd ? "Starting Claude Code…" : !waits && act && !run ? "Moving the session from VS Code…" : "");
@@ -1577,6 +1624,7 @@ form.addEventListener("submit", async (e) => {
     atts = [...sent, ...atts];
     renderTray();
     text.value = msg;
+    saveDraft();
     grow();
     setStatus(j.message || `Error ${r?.status}`, true);
     return;
@@ -1616,12 +1664,14 @@ function settle(items) {
 function newSession(cwd, push) {
   if (push) history.pushState(null, "", `/?cwd=${encodeURIComponent(cwd)}`);
   stopVoice();
+  saveDraft();
   es?.close(); es = null;
   current = null; sess = null; act = null; run = null; pending = [];
   resetQueue();
   closeFind();
   $("findBtn").hidden = true;
   newCwd = cwd;
+  loadDraft();
   renderGroups();
   nodes.clear();
   conv.replaceChildren();
