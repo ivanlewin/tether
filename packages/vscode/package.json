@@ -26,13 +26,8 @@
       "tether": [
         {
           "type": "webview",
-          "id": "tether.usage",
-          "name": "Usage"
-        },
-        {
-          "type": "webview",
-          "id": "tether.sessions",
-          "name": "Sessions"
+          "id": "tether.launcher",
+          "name": "Tether"
         }
       ]
     },
@@ -47,33 +42,10 @@
         }
       },
       {
-        "command": "tether.search",
-        "title": "Search sessions",
-        "category": "Tether"
-      },
-      {
         "command": "tether.newSession",
         "title": "New session",
         "category": "Tether",
         "icon": "$(add)"
-      },
-      {
-        "command": "tether.refresh",
-        "title": "Refresh",
-        "category": "Tether",
-        "icon": "$(refresh)"
-      },
-      {
-        "command": "tether.sortGroups",
-        "title": "Sort and filter",
-        "category": "Tether",
-        "icon": "$(list-filter)"
-      },
-      {
-        "command": "tether.refreshUsage",
-        "title": "Refresh usage",
-        "category": "Tether",
-        "icon": "$(refresh)"
       },
       {
         "command": "tether.openSession",
@@ -129,80 +101,6 @@
       }
     ],
     "menus": {
-      "view/title": [
-        {
-          "command": "tether.openApp",
-          "when": "view == tether.sessions",
-          "group": "navigation@-2"
-        },
-        {
-          "command": "tether.refreshUsage",
-          "when": "view == tether.usage",
-          "group": "navigation"
-        },
-        {
-          "command": "tether.newSession",
-          "when": "view == tether.sessions",
-          "group": "navigation@0"
-        },
-        {
-          "command": "tether.sortGroups",
-          "when": "view == tether.sessions",
-          "group": "navigation@1"
-        },
-        {
-          "command": "tether.refresh",
-          "when": "view == tether.sessions",
-          "group": "navigation@2"
-        }
-      ],
-      "webview/context": [
-        {
-          "command": "tether.openSession",
-          "group": "1_open@1",
-          "when": "webviewId == 'tether.sessions' && webviewSection == 'session'"
-        },
-        {
-          "command": "tether.openSessionInClaude",
-          "group": "1_open@2",
-          "when": "webviewId == 'tether.sessions' && webviewSection == 'session'"
-        },
-        {
-          "command": "tether.openSessionInNewWindow",
-          "group": "1_open@3",
-          "when": "webviewId == 'tether.sessions' && webviewSection == 'session'"
-        },
-        {
-          "command": "tether.copySessionId",
-          "group": "3_copy@1",
-          "when": "webviewId == 'tether.sessions' && webviewSection == 'session'"
-        },
-        {
-          "command": "tether.trashSession",
-          "group": "9_trash@1",
-          "when": "webviewId == 'tether.sessions' && webviewSection == 'session'"
-        },
-        {
-          "command": "tether.newSessionHere",
-          "group": "0_new@1",
-          "when": "webviewId == 'tether.sessions' && webviewSection =~ /^(group|subgroup)$/ && !deleted"
-        },
-        {
-          "command": "tether.archiveAll",
-          "group": "1_edit@1",
-          "when": "webviewId == 'tether.sessions' && webviewSection =~ /^(group|subgroup)$/"
-        },
-        {
-          "command": "tether.moveAll",
-          "group": "1_edit@2",
-          "when": "webviewId == 'tether.sessions' && webviewSection =~ /^(group|subgroup)$/"
-        },
-        {
-          "command": "tether.trashAll",
-          "group": "9_trash@1",
-          "when": "webviewId == 'tether.sessions' && webviewSection =~ /^(group|subgroup)$/"
-        }
-      ],
       "commandPalette": [
         {
           "command": "tether.openSession",

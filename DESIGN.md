@@ -287,6 +287,9 @@ the first client of phase 2.
   (the Claude Code extension also records audio natively in the extension host, not in its
   webview). So in the tab the voice uses the Mac's own microphone and speaker through the daemon
   ("Mac audio", below), and links open in the browser.
+- No side bar list in VS Code (2026-12-04): the Tether icon in the activity bar opens the Tether
+  tab and closes the side bar again (a small "tether.launcher" panel does it). The tab's own list
+  has the sidebar's actions and follows its saved sort settings. Usage stays in the status bar.
 - Runs (`runner.ts`): one `ClaudeRun` per session that the daemon runs, with the person's own
   settings and login. A run with nothing to do for 15 minutes ends; the next message resumes the
   session. A message to a session that is busy (Tether's own run at work or waiting for an answer,

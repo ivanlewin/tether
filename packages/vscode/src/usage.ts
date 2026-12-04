@@ -36,7 +36,8 @@ export class UsageProvider implements vscode.WebviewViewProvider {
   constructor(context: vscode.ExtensionContext) {
     this.status = vscode.window.createStatusBarItem("tether.usage", vscode.StatusBarAlignment.Right, 90);
     this.status.name = "Tether usage";
-    this.status.command = `${UsageProvider.viewId}.focus`;
+    // No Usage panel any more: a click loads the numbers again (the tooltip shows them).
+    this.status.command = "tether.refreshUsage";
     this.timer = setInterval(() => void this.load(false), POLL_MS);
     context.subscriptions.push(this.status, { dispose: () => clearInterval(this.timer) });
     void this.load(false);

@@ -1,10 +1,10 @@
 // Tether for VS Code: the sidebar over the daemon's index, and its session actions.
 // See ../../DESIGN.md.
 import * as vscode from "vscode";
-import { SidebarProvider, type SortMode } from "./sidebar";
+import { SidebarProvider } from "./sidebar";
 import { UsageProvider } from "./usage";
 import { openApp, initApp, connectSidebar, pushAppSettings, setAppActions } from "./app";
-import { consumePending, openSession, moveSessionTo, renameSession, trashSession, setArchived, tilde, DaemonError, type Session, type Result } from "./sessions";
+import { fetchGroups, consumePending, openSession, moveSessionTo, renameSession, trashSession, setArchived, tilde, DaemonError, type Session, type Result } from "./sessions";
 
 // What VS Code passes to a webview/context menu command: the element's data-vscode-context.
 type MenuContext = { sessionId?: string; groupKey?: string; subKey?: string; path?: string };
@@ -49,7 +49,6 @@ export function activate(context: vscode.ExtensionContext) {
     };
     await vscode.commands.executeCommand(command, arg);
   });
-  const usage = new UsageProvider(context);
   const sessionOf = (arg: MenuContext | undefined): Session | undefined =>
     arg?.sessionId ? sidebar.sessions.get(arg.sessionId) : undefined;
   const membersOf = async (arg: MenuContext): Promise<Result[]> =>
@@ -63,18 +62,24 @@ export function activate(context: vscode.ExtensionContext) {
       }
     });
 
+  // Usage stays in the status bar.
+  const usage = new UsageProvider(context);
   context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider(SidebarProvider.viewId, sidebar, {
-      webviewOptions: { retainContextWhenHidden: true },
-    }),
-    vscode.window.registerWebviewViewProvider(UsageProvider.viewId, usage),
-    vscode.commands.registerCommand("tether.refresh", () => sidebar.refresh()),
     vscode.commands.registerCommand("tether.refreshUsage", () => usage.load(true)),
-    vscode.commands.registerCommand("tether.search", async () => {
-      await vscode.commands.executeCommand(`${SidebarProvider.viewId}.focus`);
-      sidebar.focusSearch();
+    // The Tether icon in the activity bar: its panel only opens the Tether tab (the whole app, with
+    // its own session list), then closes the side bar again.
+    vscode.window.registerWebviewViewProvider("tether.launcher", {
+      resolveWebviewView(view) {
+        view.webview.html = `<!doctype html><html><body style="font:13px var(--vscode-font-family);color:var(--vscode-descriptionForeground);padding:8px 12px">Tether opens in an editor tab.</body></html>`;
+        const go = () => {
+          if (!view.visible) return;
+          openApp();
+          void vscode.commands.executeCommand("workbench.action.closeSidebar");
+        };
+        go();
+        view.onDidChangeVisibility(go);
+      },
     }),
-    vscode.commands.registerCommand("tether.sortGroups", () => pickSort(sidebar)),
     // A new session starts in the Tether tab, in the folder of this window (or the group's folder).
     cmd("tether.newSession", () => openApp({ cwd: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath })),
     cmd("tether.newSessionHere", (arg) => openApp({ cwd: arg.path })),
@@ -130,25 +135,6 @@ export function activate(context: vscode.ExtensionContext) {
 }
 
 export function deactivate() {}
-
-async function pickSort(sidebar: SidebarProvider) {
-  type Item = vscode.QuickPickItem & { mode?: SortMode; deleted?: boolean };
-  const items: Item[] = [
-    { label: "Sort groups", kind: vscode.QuickPickItemKind.Separator },
-    { mode: "recent", label: "Recent activity", description: "The group with the newest session first" },
-    { mode: "name", label: "Name", description: "A to Z" },
-    { mode: "custom", label: "Custom", description: "Drag a group header to move it" },
-    { label: "Filter", kind: vscode.QuickPickItemKind.Separator },
-    { deleted: true, label: "Show deleted folders", description: "Folders that no longer exist, and their sessions" },
-  ];
-  for (const i of items) {
-    const on = i.mode ? i.mode === sidebar.sort : i.deleted ? sidebar.showDeleted : false;
-    if (on) i.label = `$(check) ${i.label}`;
-  }
-  const pick = await vscode.window.showQuickPick(items, { title: "Sort and filter", placeHolder: "The current workspace always comes first" });
-  if (pick?.mode) await sidebar.setSort(pick.mode);
-  else if (pick?.deleted) await sidebar.setShowDeleted(!sidebar.showDeleted);
-}
 
 function plural(n: number, one: string) {
   return `${n} ${one}${n === 1 ? "" : "s"}`;
@@ -218,6 +204,8 @@ async function moveFlow(context: vscode.ExtensionContext, sidebar: SidebarProvid
   const BROWSE = "browse";
   const from = new Set(ss.map((s) => s.cwd));
   const workspace = (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
+  // The list of folders came from the sidebar's last load; without the sidebar, ask the daemon.
+  if (!sidebar.knownFolders.length) sidebar.knownFolders = (await fetchGroups("")).groups.map((g) => g.repo_root);
   const folders = [...new Set([...workspace, ...sidebar.knownFolders])].filter((f) => !(from.size === 1 && from.has(f)));
   const items: (vscode.QuickPickItem & { path?: string })[] = [
     ...folders.map((f) => ({
