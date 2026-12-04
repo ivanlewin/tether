@@ -1026,6 +1026,59 @@ form.addEventListener("mousedown", (e) => {
   }
 });
 
+// --- quote a selection -----------------------------------------------------------------------------
+// Select text in the conversation: an "Ask Claude" button shows above it (as in ChatGPT). A click
+// adds the text to the message box, each line after "> ", and puts the cursor after it.
+
+const quoteBtn = el("button", "quote", "Ask Claude");
+quoteBtn.type = "button";
+quoteBtn.hidden = true;
+document.body.appendChild(quoteBtn);
+
+function selectedInConv() {
+  const sel = getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+  const r = sel.getRangeAt(0);
+  if (!conv.contains(r.commonAncestorContainer)) return null;
+  const t = sel.toString().trim();
+  return t ? { text: t, range: r } : null;
+}
+
+function placeQuote() {
+  const s = selectedInConv();
+  if (!s || $("composer").hidden || text.disabled) return (quoteBtn.hidden = true);
+  const rects = [...s.range.getClientRects()].filter((r) => r.width > 0);
+  const first = rects[0] ?? s.range.getBoundingClientRect();
+  const view = scroller.getBoundingClientRect();
+  quoteBtn.hidden = false;
+  const h = quoteBtn.offsetHeight, w = quoteBtn.offsetWidth;
+  // Above the start of the selection; below it when there is no room above.
+  let top = first.top - h - 8;
+  if (top < view.top + 4) top = (rects.at(-1) ?? first).bottom + 8;
+  quoteBtn.style.top = Math.max(view.top + 4, Math.min(top, view.bottom - h - 4)) + "px";
+  quoteBtn.style.left = Math.max(view.left + 4, Math.min(first.left, view.right - w - 8)) + "px";
+}
+
+// After the mouse lets go (a drag is still choosing while it is down), and after a keyboard selection.
+document.addEventListener("mouseup", () => setTimeout(placeQuote, 0));
+document.addEventListener("keyup", (e) => { if (e.shiftKey || e.key === "Shift") placeQuote(); });
+document.addEventListener("selectionchange", () => { if (!selectedInConv()) quoteBtn.hidden = true; });
+scroller.addEventListener("scroll", () => { if (!quoteBtn.hidden) placeQuote(); }, { passive: true });
+// Keep the selection when the button is pressed.
+quoteBtn.addEventListener("mousedown", (e) => e.preventDefault());
+quoteBtn.onclick = () => {
+  const s = selectedInConv();
+  if (!s) return;
+  const quote = s.text.split("\n").map((l) => (l.trim() ? "> " + l : ">")).join("\n");
+  const before = text.value.replace(/\s+$/, "");
+  text.value = (before ? before + "\n\n" : "") + quote + "\n\n";
+  getSelection().removeAllRanges();
+  quoteBtn.hidden = true;
+  text.focus();
+  text.setSelectionRange(text.value.length, text.value.length);
+  text.dispatchEvent(new Event("input")); // the box grows, and the draft is saved
+};
+
 // --- drafts --------------------------------------------------------------------------------------
 // What is in the message box and not sent stays in this browser, one draft per session (and one
 // per folder for a new session), so a closed window or a reload does not lose it. Sending clears it.
