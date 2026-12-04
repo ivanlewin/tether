@@ -590,8 +590,12 @@ function build(it) {
       const pics = Array.from({ length: it.images || 0 }, (_, n) => `/sessions/${current}/image/${uuid}/${n}`);
       return userMessage(it.text, pics, (it.files || []).map((p) => ({ name: p.split("/").pop(), title: p })), it.voice);
     }
-    case "command":
-      return el("div", "cmd", `${it.name}${it.args ? " " + it.args : ""}`);
+    case "command": {
+      // "/name args": the person's message, with the command in front (line breaks kept).
+      const d = userMessage(it.args || " ", [], [], false);
+      d.querySelector(".btext")?.prepend(el("span", "cmdname", it.name), it.args ? " " : "");
+      return d;
+    }
     case "assistant": {
       const d = el("div", "msg-assistant");
       d.appendChild(markdown(it.text));
@@ -1723,8 +1727,12 @@ form.addEventListener("submit", async (e) => {
 // A message sent from here shows at once; it leaves when the same text is in the transcript.
 function settle(items) {
   for (const it of items) {
-    if (it.kind !== "user") continue;
-    const i = pending.findIndex((p) => p.text === it.text.trim());
+    if (it.kind !== "user" && it.kind !== "command") continue;
+    // Spaces and line breaks do not count: Claude Code stores "/name args" without the line
+    // breaks between the command and its text.
+    const flat = (t) => t.replace(/\s+/g, " ").trim();
+    const said = flat(it.kind === "command" ? `${it.name} ${it.args}` : it.text);
+    const i = pending.findIndex((p) => flat(p.text) === said);
     if (i >= 0) { pending[i].node.remove(); pending.splice(i, 1); }
   }
   for (const p of pending) conv.appendChild(p.node);
