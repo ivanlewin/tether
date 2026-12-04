@@ -444,8 +444,8 @@ body.answering .qcard.open-q { display: none; }
 .quote:hover { background: var(--sunk); }
 
 /* The message box as a rich editor (editor.js): Markdown shown formatted, the marks faint. */
-#text.rich { min-height: 1.5em; max-height: 40vh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; outline: none; cursor: text; position: relative; }
-#text.rich.empty::before { content: attr(data-placeholder); color: var(--faint); position: absolute; pointer-events: none; }
+#text.rich { min-height: 1.5em; max-height: 40vh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; outline: none; cursor: text; position: relative; text-align: left; }
+#text.rich.blank::before { content: attr(data-placeholder); color: var(--faint); position: absolute; top: 0; left: 0; pointer-events: none; white-space: nowrap; }
 #text.rich[aria-disabled=true] { opacity: 0.6; }
 #text.rich .ln { min-height: 1.5em; }
 #text.rich .mk { color: var(--faint); }

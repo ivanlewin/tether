@@ -1050,7 +1050,23 @@ function placeQuote() {
   const s = selectedInConv();
   if (!s || $("composer").hidden || text.disabled) return (quoteBtn.hidden = true);
   const rects = [...s.range.getClientRects()].filter((r) => r.width > 0);
-  const first = rects[0] ?? s.range.getBoundingClientRect();
+  // The first selected character that is not a space: a selection can start at the end of the
+  // paragraph before it, and that place is not where the person sees the selection begin.
+  let first = null;
+  const walk = document.createTreeWalker(s.range.commonAncestorContainer.nodeType === 3 ? s.range.commonAncestorContainer.parentNode : s.range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
+  for (let n; !first && (n = walk.nextNode()); ) {
+    if (!s.range.intersectsNode(n)) continue;
+    const from = n === s.range.startContainer ? s.range.startOffset : 0;
+    const to = n === s.range.endContainer ? s.range.endOffset : n.data.length;
+    const i = n.data.slice(from, to).search(/\S/);
+    if (i < 0) continue;
+    const c = document.createRange();
+    c.setStart(n, from + i);
+    c.setEnd(n, from + i + 1);
+    const r = c.getBoundingClientRect();
+    if (r.width || r.height) first = r;
+  }
+  first ??= rects[0] ?? s.range.getBoundingClientRect();
   const view = scroller.getBoundingClientRect();
   quoteBtn.hidden = false;
   const h = quoteBtn.offsetHeight, w = quoteBtn.offsetWidth;

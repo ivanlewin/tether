@@ -90,7 +90,7 @@ export function richText(textarea) {
       out.push(line);
     }
     ed.replaceChildren(...out);
-    ed.classList.toggle("empty", value === "");
+    ed.classList.toggle("blank", value === "");
   }
 
   // --- offsets in the text <-> places on the screen ------------------------------------------------
