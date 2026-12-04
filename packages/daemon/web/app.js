@@ -1059,9 +1059,16 @@ async function acLoad(t, cwd) {
       const all = await cmdCache.get(key);
       const q = t.query.toLowerCase();
       const rank = (c) => (c.name.toLowerCase().startsWith(q) ? 0 : c.name.toLowerCase().includes(q) ? 1 : c.description.toLowerCase().includes(q) ? 2 : 9);
-      items = all.map((c) => [rank(c), c]).filter(([r]) => r < 9).sort((a, b) => (q ? a[0] - b[0] : 0) || Number(b[1].builtin) - Number(a[1].builtin) || a[1].name.localeCompare(b[1].name)).slice(0, q ? 60 : 200)
-        // Grouped when nothing is typed; one list, best match first, when something is.
-        .map(([, c]) => ({ label: "/" + c.name, hint: c.hint, desc: c.description, group: q ? "Commands and skills" : c.builtin ? "Commands" : "Skills and plugins", icon: c.builtin ? "cmd" : "skill", insert: "/" + c.name + " " }));
+      // Your own skills (user and project) first, then Claude Code's commands, then plugin skills
+      // ("plugin:skill"). Grouped when nothing is typed; one list, best match first, when something is.
+      const kind = (c) => (c.builtin ? 1 : c.name.includes(":") ? 2 : 0);
+      const GROUP = ["Your skills", "Commands", "Plugins"];
+      items = all
+        .map((c) => [rank(c), c])
+        .filter(([r]) => r < 9)
+        .sort((a, b) => (q ? a[0] - b[0] : 0) || kind(a[1]) - kind(b[1]) || a[1].name.localeCompare(b[1].name))
+        .slice(0, q ? 80 : 1000)
+        .map(([, c]) => ({ label: "/" + c.name, hint: c.hint, desc: c.description, group: q ? "Commands and skills" : GROUP[kind(c)], icon: c.builtin ? "cmd" : "skill", insert: "/" + c.name + " " }));
     } else if (t.kind === "file") {
       const j = await (await fetch(`/complete/files?${new URLSearchParams({ cwd, q: t.query })}`)).json();
       items = (j.files || []).filter((f) => f.path !== t.query).map((f) => ({ label: f.path, group: "Files in " + home(cwd), icon: f.dir ? "dir" : "file", insert: "@" + f.path + (f.dir ? "" : " "), more: f.dir }));
