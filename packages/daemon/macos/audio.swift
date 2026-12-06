@@ -102,28 +102,14 @@ var gateUntil: CFAbsoluteTime = 0 // while gated: the microphone is silent until
 var engine: AVAudioEngine!
 var player: AVAudioPlayerNode!
 
-func start(voiceProcessing: Bool) -> Error? {
-  let e = AVAudioEngine()
-  let input = e.inputNode
-  if voiceProcessing {
-    do {
-      try input.setVoiceProcessingEnabled(true)
-    } catch {
-      return error
-    }
-    if #available(macOS 14.0, *) {
-      // Do not turn down other apps' sound while Tether talks.
-      input.voiceProcessingOtherAudioDuckingConfiguration = AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
-    }
-  }
-  let p = AVAudioPlayerNode()
-  e.attach(p)
-  e.connect(p, to: e.mainMixerNode, format: playFormat)
+// The microphone tap, for the input format that the engine has now (voice processing can change
+// it: 1, 7 or 9 channels; the processed voice is the first one).
+func tapMicrophone(_ input: AVAudioInputNode) -> Error? {
+  input.removeTap(onBus: 0)
   let inFormat = input.outputFormat(forBus: 0)
   guard let converter = AVAudioConverter(from: inFormat, to: sendFormat) else {
     return NSError(domain: "tether", code: 1, userInfo: [NSLocalizedDescriptionKey: "Cannot convert from \(inFormat)."])
   }
-  // Voice processing can report several channels; the processed voice is the first one.
   if inFormat.channelCount > 1 { converter.channelMap = [0] }
   input.installTap(onBus: 0, bufferSize: 2400, format: inFormat) { buffer, _ in
     let capacity = AVAudioFrameCount(Double(buffer.frameLength) * RATE / inFormat.sampleRate) + 32
@@ -152,6 +138,29 @@ func start(voiceProcessing: Bool) -> Error? {
     levels.sync { micLevel = max(micLevel, (sum / Float(n)).squareRoot()) }
     stdout.write(Data(bytes: p, count: n * 2))
   }
+  return nil
+}
+
+func start(voiceProcessing: Bool) -> Error? {
+  let e = AVAudioEngine()
+  let input = e.inputNode
+  // The output path first: voice processing turned on before it makes the output fail to start
+  // (-10875, "PerformCommand(*outputNode, kAUInitialize)", macOS 27).
+  let p = AVAudioPlayerNode()
+  e.attach(p)
+  e.connect(p, to: e.mainMixerNode, format: playFormat)
+  if voiceProcessing {
+    do {
+      try input.setVoiceProcessingEnabled(true)
+    } catch {
+      return error
+    }
+    if #available(macOS 14.0, *) {
+      // Do not turn down other apps' sound while Tether talks.
+      input.voiceProcessingOtherAudioDuckingConfiguration = AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
+    }
+  }
+  if let err = tapMicrophone(input) { return err }
   do {
     try e.start()
   } catch {
@@ -161,6 +170,22 @@ func start(voiceProcessing: Bool) -> Error? {
   }
   engine = e
   player = p
+  // Voice processing changes the audio setup, and macOS then stops the engine (a configuration
+  // change, also when a headset comes or goes). Start it again, with the microphone format of now.
+  NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: e, queue: .main) { _ in
+    guard engine === e else { return }
+    if let err = tapMicrophone(e.inputNode) {
+      say(["event": "error", "message": "The audio stopped: \(err.localizedDescription)"])
+      exit(1)
+    }
+    do {
+      try e.start()
+      player.play()
+    } catch {
+      say(["event": "error", "message": "The audio stopped: \(error.localizedDescription)"])
+      exit(1)
+    }
+  }
   return nil
 }
 
@@ -175,7 +200,7 @@ if let vpError = failure {
     exit(1)
   }
   gated = true
-  say(["event": "noecho", "message": "macOS echo cancellation did not start (\((vpError as NSError).code)), so the microphone pauses while the voice speaks. Restarting the Mac fixes this."])
+  say(["event": "noecho", "message": "macOS echo cancellation did not start (\((vpError as NSError).code)), so the microphone pauses while the voice speaks."])
 }
 
 // --- Playback --------------------------------------------------------------------------------------
