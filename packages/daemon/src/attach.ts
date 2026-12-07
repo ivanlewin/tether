@@ -55,6 +55,18 @@ export function attachments(ids: unknown): Attachment[] {
   return ids.map((id) => find(id).a);
 }
 
+// An attached picture, for the page's preview of a draft (GET /attachments/:id). Only pictures:
+// other files are not served.
+export function attachedPicture(id: string): { mime: string; data: Buffer } | null {
+  try {
+    const { path } = find(id);
+    const mime = mimeOf(path);
+    return IMAGE_TYPES.has(mime) ? { mime, data: readFileSync(path) } : null;
+  } catch {
+    return null;
+  }
+}
+
 function mimeOf(file: string): string {
   const ext = file.toLowerCase().split(".").pop();
   return { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", pdf: "application/pdf" }[ext ?? ""] ?? "application/octet-stream";

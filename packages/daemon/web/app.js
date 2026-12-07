@@ -1175,20 +1175,45 @@ let draftFor = null, draftTimer = null;
 
 const draftKey = () => (current ? DRAFT + current : newCwd ? DRAFT + "new:" + newCwd : null);
 
+// The pictures and files of each draft, as live lists: an upload goes on after a switch to another
+// session, and lands in its own draft.
+const draftAtts = new Map();
+
+function readDraft(key) {
+  try { return key ? JSON.parse(localStorage.getItem(key) || "null") : null; } catch { return null; }
+}
+
+function writeDraft(key, value, list) {
+  const kept = list.filter((a) => a.state === "ok" && a.id).map(({ id, name, mime }) => ({ id, name, mime }));
+  try {
+    if (value.trim() || kept.length) localStorage.setItem(key, JSON.stringify({ text: value, atts: kept, at: Date.now() }));
+    else localStorage.removeItem(key);
+  } catch {}
+}
+
 function saveDraft() {
   clearTimeout(draftTimer);
   if (!draftFor) return;
-  try {
-    if (text.value.trim()) localStorage.setItem(draftFor, JSON.stringify({ text: text.value, at: Date.now() }));
-    else localStorage.removeItem(draftFor);
-  } catch {}
+  draftAtts.set(draftFor, atts);
+  writeDraft(draftFor, text.value, atts);
+}
+
+// An upload ended: save the draft it belongs to (maybe not the open one).
+function saveDraftOf(key) {
+  if (!key) return;
+  if (key === draftFor) return saveDraft();
+  writeDraft(key, readDraft(key)?.text ?? "", draftAtts.get(key) ?? []);
 }
 
 function loadDraft() {
   draftFor = draftKey();
-  let d = null;
-  try { d = draftFor && JSON.parse(localStorage.getItem(draftFor) || "null"); } catch {}
+  const d = readDraft(draftFor);
   text.value = d?.text ?? "";
+  atts =
+    (draftFor && draftAtts.get(draftFor)) ||
+    (d?.atts ?? []).map((x) => ({ key: Math.random().toString(36).slice(2), id: x.id, name: x.name, mime: x.mime, state: "ok", done: Promise.resolve(), url: IMG.test(x.mime) ? `/attachments/${x.id}` : undefined }));
+  if (draftFor) draftAtts.set(draftFor, atts);
+  renderTray();
   grow();
 }
 
@@ -1503,7 +1528,7 @@ async function shrink(file) {
 
 function addFiles(list) {
   for (const f of list) {
-    const a = { key: Math.random().toString(36).slice(2), name: f.name || "file", mime: f.type, state: "up" };
+    const a = { key: Math.random().toString(36).slice(2), name: f.name || "file", mime: f.type, state: "up", draft: draftFor };
     if (IMG.test(f.type)) a.url = URL.createObjectURL(f);
     a.done = (async () => {
       const file = await shrink(f);
@@ -1521,7 +1546,10 @@ function addFiles(list) {
         a.error = e.message || String(e);
         setStatus(`${a.name}: ${a.error}`, true);
       })
-      .finally(renderTray);
+      .finally(() => {
+        renderTray();
+        saveDraftOf(a.draft);
+      });
     atts.push(a);
   }
   renderTray();
@@ -1537,6 +1565,8 @@ function renderTray() {
       const img = el("img");
       img.src = a.url;
       img.alt = a.name;
+      // A click shows the picture large, as in Claude Code.
+      img.onclick = () => showPicture(a.url);
       c.appendChild(img);
     } else c.append(fileIcon(), el("span", "name", a.name));
     const x = el("button", "x", "×");
@@ -1544,8 +1574,9 @@ function renderTray() {
     x.setAttribute("aria-label", `Remove ${a.name}`);
     x.onclick = () => {
       atts = atts.filter((b) => b !== a);
-      if (a.url) URL.revokeObjectURL(a.url);
+      if (a.url?.startsWith("blob:")) URL.revokeObjectURL(a.url);
       renderTray();
+      saveDraft();
       text.focus();
     };
     c.appendChild(x);

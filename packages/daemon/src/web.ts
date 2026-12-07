@@ -12,7 +12,7 @@ import { indexFile, CLAUDE_PROJECTS } from "./indexer.ts";
 import { resolveRepos } from "./repo.ts";
 import { send as sendMessage, subscribe, stateOf, interrupt, answer, heldBy, getRun, RunError } from "./runner.ts";
 import { queueOf, shouldQueue, enqueue, act as queueAct, stopped, QueueError } from "./queue.ts";
-import { saveAttachment, attachments, AttachError, MAX_UPLOAD } from "./attach.ts";
+import { saveAttachment, attachments, attachedPicture, AttachError, MAX_UPLOAD } from "./attach.ts";
 import { imageOf } from "./transcript.ts";
 import { codexFiles, codexId } from "./codex-history.ts";
 import { syncCodexTitles } from "./codex-titles.ts";
@@ -157,6 +157,18 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
 
   if (url.pathname === "/live") {
     send(200, { live: liveProcesses().map((p) => ({ session_id: p.session_id, status: p.status, entrypoint: p.entrypoint })) });
+    return true;
+  }
+
+  // An attached picture of a draft (the page shows it again after a reload).
+  const ap = url.pathname.match(/^\/attachments\/([0-9a-f-]{36})$/);
+  if (ap) {
+    const img = attachedPicture(ap[1]);
+    if (!img) send(404, { error: "not_found" });
+    else {
+      res.writeHead(200, { "content-type": img.mime, "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff" });
+      res.end(img.data);
+    }
     return true;
   }
 

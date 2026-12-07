@@ -500,3 +500,4 @@ body.answering .qcard.open-q { display: none; }
 #text.rich .rx-code.rx-start { border-radius: 8px 8px 0 0; padding-top: 4px; }
 #text.rich .rx-code.rx-end { border-radius: 0 0 8px 8px; padding-bottom: 4px; }
 #text.rich .rx-code.rx-start.rx-end { border-radius: 8px; }
+.tray .chip.pic img { cursor: zoom-in; }
