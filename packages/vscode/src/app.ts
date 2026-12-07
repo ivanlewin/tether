@@ -52,6 +52,11 @@ export function openApp(target: { session?: string; cwd?: string } = {}) {
   panel.iconPath = vscode.Uri.joinPath(extensionUri, "media", "tether.svg");
   panel.webview.html = html(panel.webview, src);
   panel.onDidDispose(() => (panel = undefined));
+  // The tab becomes the active editor (a closed terminal, a click on the tab): the page puts the
+  // cursor in its message box.
+  panel.onDidChangeViewState((e) => {
+    if (e.webviewPanel.active) void e.webviewPanel.webview.postMessage({ type: "focus" });
+  });
   panel.webview.onDidReceiveMessage((m) => {
     // A link in the page.
     if (m?.type === "open" && typeof m.url === "string" && /^https?:\/\//.test(m.url)) void vscode.env.openExternal(vscode.Uri.parse(m.url));
@@ -79,6 +84,12 @@ function html(webview: vscode.Webview, src: string): string {
   const vscode = acquireVsCodeApi();
   const app = document.getElementById("app");
   // From the page (in the frame) to the extension, and back.
+  // VS Code gives the focus to this frame; the page inside gets it, and its message box.
+  const focusPage = () => {
+    app.focus();
+    app.contentWindow.postMessage({ type: "focus" }, ${JSON.stringify(origin)});
+  };
+  window.addEventListener("focus", focusPage);
   window.addEventListener("message", (e) => {
     if (e.source === app.contentWindow && e.origin === ${JSON.stringify(origin)}) {
       // A VS Code shortcut pressed in the page: VS Code listens to keys on this document (it takes
@@ -90,6 +101,7 @@ function html(webview: vscode.Webview, src: string): string {
       } else vscode.postMessage(e.data);
     } else if (e.data?.type === "navigate") app.src = e.data.src;
     else if (e.data?.type === "sidebar" || e.data?.type === "changed") app.contentWindow.postMessage(e.data, ${JSON.stringify(origin)});
+    else if (e.data?.type === "focus") focusPage();
   });
 </script>
 </body></html>`;

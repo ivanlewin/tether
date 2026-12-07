@@ -1095,6 +1095,17 @@ form.addEventListener("mousedown", (e) => {
   }
 });
 
+// The VS Code tab got the focus (a closed terminal, a click on the tab): the cursor goes to the
+// message box, unless the person was in another field or has text selected.
+function focusComposer() {
+  if ($("composer").hidden || text.disabled) return;
+  const a = document.activeElement;
+  if (a && a !== document.body && !text.contains(a) && a.closest?.("input, textarea, select, [contenteditable=true], .pop, .menu, .find, .ac")) return;
+  if (getSelection()?.toString().trim()) return;
+  text.focus();
+}
+if (EMBED === "vscode") addEventListener("message", (e) => { if (e.source === parent && e.data?.type === "focus") focusComposer(); });
+
 // --- quote a selection -----------------------------------------------------------------------------
 // Select text in the conversation: an "Ask Claude" button shows above it (as in ChatGPT). A click
 // adds the text to the message box, each line after "> ", and puts the cursor after it.
