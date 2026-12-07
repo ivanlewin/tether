@@ -36,6 +36,8 @@ export function richText(textarea) {
     return s;
   };
 
+  // Class names have their own "rx-" prefix: the page's own .code, .empty and others would style them.
+
   // **bold**, `code`; the rest as it is.
   function inline(line, t) {
     const re = /(`+)([^`]+?)\1|\*\*([^*\n]+?)\*\*/g;
@@ -43,12 +45,12 @@ export function richText(textarea) {
     while ((m = re.exec(t))) {
       if (m.index > at) line.append(t.slice(at, m.index));
       if (m[1]) {
-        const c = span("ic", "");
-        c.append(span("mk", m[1]), m[2], span("mk", m[1]));
+        const c = span("rx-ic", "");
+        c.append(span("rx-mk", m[1]), m[2], span("rx-mk", m[1]));
         line.append(c);
       } else {
-        const b = span("b", "");
-        b.append(span("mk", "**"), m[3], span("mk", "**"));
+        const b = span("rx-b", "");
+        b.append(span("rx-mk", "**"), m[3], span("rx-mk", "**"));
         line.append(b);
       }
       at = m.index + m[0].length;
@@ -62,28 +64,28 @@ export function richText(textarea) {
     let fence = null; // the open fence ("```" or "~~~"), inside a code block
     for (const t of lines) {
       const line = document.createElement("div");
-      line.className = "ln";
+      line.className = "rx-ln";
       const f = t.match(/^\s*(```|~~~)/);
       if (fence) {
-        line.classList.add("code");
+        line.classList.add("rx-code");
         if (f && f[1] === fence) {
-          line.classList.add("fence", "end");
+          line.classList.add("rx-fence", "rx-end");
           fence = null;
-          line.append(span("mk", t));
+          line.append(span("rx-mk", t));
         } else line.append(t);
       } else if (f) {
         fence = f[1];
-        line.classList.add("code", "fence", "start");
-        line.append(span("mk", t));
+        line.classList.add("rx-code", "rx-fence", "rx-start");
+        line.append(span("rx-mk", t));
       } else if (/^>/.test(t)) {
         const m = t.match(/^>\s?/)[0];
-        line.classList.add("q");
-        line.append(span("mk", m));
+        line.classList.add("rx-q");
+        line.append(span("rx-mk", m));
         inline(line, t.slice(m.length));
       } else if (/^#{1,6}\s/.test(t)) {
         const m = t.match(/^#{1,6}\s/)[0];
-        line.classList.add("h");
-        line.append(span("mk", m));
+        line.classList.add("rx-h");
+        line.append(span("rx-mk", m));
         inline(line, t.slice(m.length));
       } else inline(line, t);
       if (!t) line.appendChild(document.createElement("br"));

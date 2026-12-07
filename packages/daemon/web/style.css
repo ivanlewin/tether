@@ -490,13 +490,13 @@ body.answering .qcard.open-q { display: none; }
 #text.rich { min-height: 1.5em; max-height: 40vh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; outline: none; cursor: text; position: relative; text-align: left; }
 #text.rich.blank::before { content: attr(data-placeholder); color: var(--faint); position: absolute; top: 0; left: 0; pointer-events: none; white-space: nowrap; }
 #text.rich[aria-disabled=true] { opacity: 0.6; }
-#text.rich .ln { min-height: 1.5em; }
-#text.rich .mk { color: var(--faint); }
-#text.rich .q { border-left: 3px solid var(--line); padding-left: 10px; color: var(--muted); }
-#text.rich .h { font-weight: 650; }
-#text.rich .b { font-weight: 650; }
-#text.rich .ic { font-family: var(--mono); font-size: 0.88em; background: var(--sunk); border-radius: 4px; padding: 0.05em 0.25em; }
-#text.rich .code { font-family: var(--mono); font-size: 0.88em; background: var(--sunk); padding: 0 10px; }
-#text.rich .code.start { border-radius: 8px 8px 0 0; padding-top: 4px; }
-#text.rich .code.end { border-radius: 0 0 8px 8px; padding-bottom: 4px; }
-#text.rich .code.start.end { border-radius: 8px; }
+#text.rich .rx-ln { min-height: 1.5em; }
+#text.rich .rx-mk { color: var(--faint); }
+#text.rich .rx-q { border-left: 3px solid var(--line); padding-left: 10px; color: var(--muted); }
+#text.rich .rx-h { font-weight: 650; }
+#text.rich .rx-b { font-weight: 650; }
+#text.rich .rx-ic { font-family: var(--mono); font-size: 0.88em; background: var(--sunk); border-radius: 4px; padding: 0.05em 0.25em; }
+#text.rich .rx-code { font-family: var(--mono); font-size: 0.88em; background: var(--sunk); padding: 0 10px; }
+#text.rich .rx-code.rx-start { border-radius: 8px 8px 0 0; padding-top: 4px; }
+#text.rich .rx-code.rx-end { border-radius: 0 0 8px 8px; padding-bottom: 4px; }
+#text.rich .rx-code.rx-start.rx-end { border-radius: 8px; }
