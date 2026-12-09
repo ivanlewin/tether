@@ -58,14 +58,21 @@ export function markdown(src) {
   const isSep = (l) => /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(l) && l.includes("-");
   const cells = (l) => l.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
   const starts = (l, next) =>
-    /^\s*(```|~~~)/.test(l) || /^#{1,6}\s/.test(l) || /^\s*>/.test(l) || LIST.test(l) ||
+    /^::[a-z][\w-]*\{.*\}\s*$/.test(l) || /^\s*(```|~~~)/.test(l) || /^#{1,6}\s/.test(l) || /^\s*>/.test(l) || LIST.test(l) ||
     /^\s*([-*_])(\s*\1){2,}\s*$/.test(l) || (isRow(l) && next != null && isSep(next));
   let i = 0;
   while (i < lines.length) {
     const l = lines[i];
     if (!l.trim()) { i++; continue; }
     let m;
-    if ((m = l.match(/^\s*(```|~~~)/))) {
+    if ((m = l.match(/^::([a-z][\w-]*)\{(.*)\}\s*$/))) {
+      // A Codex app card ("::browser-complete{title=…}"): a quiet line with its title.
+      const title = m[2].match(/title=(?:"((?:[^"\\]|\\.)*)"|(\S+))/);
+      const d = el("div", "directive", (title ? (title[1] ?? title[2]).replace(/\\(.)/g, "$1") : m[1].replace(/-/g, " ")));
+      d.title = "::" + m[1];
+      root.appendChild(d);
+      i++;
+    } else if ((m = l.match(/^\s*(```|~~~)/))) {
       const code = [];
       for (i++; i < lines.length && !lines[i].trim().startsWith(m[1]); i++) code.push(lines[i]);
       i++;

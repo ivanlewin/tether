@@ -1768,29 +1768,9 @@ async function loadVoices() {
   }
 }
 if (EMBED === "vscode") {
-  // Zoom: in the VS Code tab the page is in a frame, so VS Code and Chrome do not get Cmd + and
-  // Cmd − from it. The page zooms itself (Cmd +, Cmd −, Cmd 0, or a pinch), and keeps the level.
-  let zoom = Number(localStorage.getItem("tether.zoom")) || 1;
-  const setZoom = (z) => {
-    zoom = Math.round(Math.min(2, Math.max(0.6, z)) * 100) / 100;
-    document.documentElement.style.zoom = String(zoom);
-    document.documentElement.style.setProperty("--zoom", String(zoom));
-    try { localStorage.setItem("tether.zoom", String(zoom)); } catch {}
-  };
-  setZoom(zoom);
-  document.addEventListener("keydown", (e) => {
-    if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
-    if (e.key === "=" || e.key === "+") setZoom(zoom + 0.1);
-    else if (e.key === "-" || e.key === "_") setZoom(zoom - 0.1);
-    else if (e.key === "0") setZoom(1);
-    else return;
-    e.preventDefault();
-  });
-  addEventListener("wheel", (e) => {
-    if (!e.ctrlKey) return;
-    e.preventDefault();
-    setZoom(zoom * Math.exp(-e.deltaY * 0.01));
-  }, { passive: false });
+  // Zoom is VS Code's: Cmd +, Cmd − and Cmd 0 go to VS Code with the other shortcuts (below), and
+  // the tab follows the window's zoom level. No zoom of the page's own, and no pinch.
+  try { localStorage.removeItem("tether.zoom"); } catch {}
   // VS Code's shortcuts (Cmd B, Cmd P, Cmd Shift P, Ctrl Tab, F1…): the keys stop in this frame, so
   // the page gives them to the tab (vscode/src/app.ts), which presses them again where VS Code
   // listens. Keys that edit text or move in it stay here.

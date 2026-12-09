@@ -11,7 +11,11 @@ export class CodexRpc {
   onMessage: (m: any) => void = () => {};
   onClose: (error: Error) => void = () => {};
   constructor(cwd: string) {
-    this.child = spawn(process.env.TETHER_CODEX_BIN ?? "codex", ["app-server"], { cwd, stdio: ["pipe", "pipe", "ignore"], env: { ...process.env, ...(process.env.TETHER_CODEX_HOME ? { CODEX_HOME: process.env.TETHER_CODEX_HOME } : {}) } });
+    // The browser plugin needs the Codex desktop app's own browser, which a Tether run does not
+    // have: Codex then reports "browser access is unavailable" and writes ::browser-complete cards.
+    // Off for Tether's runs only; config.toml and the desktop app keep it.
+    const args = ["app-server", "-c", "plugins.browser@openai-bundled.enabled=false"];
+    this.child = spawn(process.env.TETHER_CODEX_BIN ?? "codex", args, { cwd, stdio: ["pipe", "pipe", "ignore"], env: { ...process.env, ...(process.env.TETHER_CODEX_HOME ? { CODEX_HOME: process.env.TETHER_CODEX_HOME } : {}) } });
     this.child.stdin.on("error", () => {});
     createInterface({ input: this.child.stdout }).on("line", (line) => {
       let m: any;

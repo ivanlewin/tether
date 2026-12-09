@@ -501,3 +501,7 @@ body.answering .qcard.open-q { display: none; }
 #text.rich .rx-code.rx-end { border-radius: 0 0 8px 8px; padding-bottom: 4px; }
 #text.rich .rx-code.rx-start.rx-end { border-radius: 8px; }
 .tray .chip.pic img { cursor: zoom-in; }
+
+/* A Codex app card line (::browser-complete{title=…}) in a reply: quiet, like a step. */
+.md .directive { font-size: 13px; color: var(--muted); margin: 0 0 0.75em; padding-left: 14px; position: relative; }
+.md .directive::before { content: ""; position: absolute; left: 0; top: 0.55em; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
