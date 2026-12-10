@@ -166,6 +166,22 @@ export function richText(textarea) {
     r.setEnd(n2, o2);
     s.removeAllRanges();
     s.addRange(r);
+    revealCaret(n2);
+  }
+
+  // The box scrolls with the cursor: it is built again after each edit, and the browser does not
+  // bring the cursor into view by itself then.
+  function revealCaret(node) {
+    if (ed.scrollHeight <= ed.clientHeight) return;
+    const s = getSelection();
+    let rect = s.rangeCount ? s.getRangeAt(0).getBoundingClientRect() : null;
+    // An empty line has no text to measure: use its line.
+    if (!rect || (!rect.height && !rect.top)) rect = lineOf(node)?.getBoundingClientRect() ?? null;
+    if (!rect) return;
+    const box = ed.getBoundingClientRect();
+    const pad = 6;
+    if (rect.bottom > box.bottom - pad) ed.scrollTop += rect.bottom - box.bottom + pad;
+    else if (rect.top < box.top + pad) ed.scrollTop -= box.top + pad - rect.top;
   }
 
   // --- edits ---------------------------------------------------------------------------------------
