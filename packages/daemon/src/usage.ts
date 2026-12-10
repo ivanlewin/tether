@@ -4,12 +4,15 @@
 //   never refreshes the token: a refresh rotates it under Claude Code. An expired token waits for
 //   Claude Code to run again.
 // - Codex: `codex app-server` over JSON-RPC, account/rateLimits/read. Codex handles its own login.
+// - Antigravity: `agy usage --json` (Gemini 4 models; a 5-hour and a weekly limit per model group).
 import { execFile, spawn } from "node:child_process";
+import { AGY_BIN } from "./agy.ts";
 import { tmpdir, userInfo } from "node:os";
 
+type Provider = "claude" | "codex" | "agy";
 export type UsageWindow = { label: string; used_percent: number; resets_at: number | null };
 export type ProviderUsage = {
-  provider: "claude" | "codex";
+  provider: Provider;
   name: string;
   plan: string | null;
   windows: UsageWindow[];
@@ -22,17 +25,17 @@ export type ProviderUsage = {
 const CLAUDE_KEYCHAIN_SERVICE = "Claude Code-credentials";
 const CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 // The usage endpoint answers 429 to frequent polling (Orca moved to the statusline for this).
-const MIN_INTERVAL_MS = { claude: 120_000, codex: 60_000 };
+const MIN_INTERVAL_MS = { claude: 120_000, codex: 60_000, agy: 60_000 };
 const TIMEOUT_MS = 15_000;
 
 type Entry = { value: ProviderUsage; fetched_at: number; retry_at: number; inflight?: Promise<ProviderUsage> };
-const cache = new Map<"claude" | "codex", Entry>();
+const cache = new Map<Provider, Entry>();
 
 export async function getUsage(force = false): Promise<ProviderUsage[]> {
-  return Promise.all([read("claude", fetchClaude, force), read("codex", fetchCodex, force)]);
+  return Promise.all([read("claude", fetchClaude, force), read("codex", fetchCodex, force), read("agy", fetchAgy, force)]);
 }
 
-async function read(p: "claude" | "codex", fetcher: () => Promise<ProviderUsage>, force: boolean): Promise<ProviderUsage> {
+async function read(p: Provider, fetcher: () => Promise<ProviderUsage>, force: boolean): Promise<ProviderUsage> {
   const e = cache.get(p);
   const now = Date.now();
   if (e?.inflight) return e.inflight;
@@ -62,12 +65,12 @@ class UsageError extends Error {
   }
 }
 
-function failed(p: "claude" | "codex", err: unknown): ProviderUsage {
+function failed(p: Provider, err: unknown): ProviderUsage {
   return { ...empty(p), status: "unavailable", message: err instanceof Error ? err.message : String(err) };
 }
 
-function empty(p: "claude" | "codex"): ProviderUsage {
-  return { provider: p, name: p === "claude" ? "Claude" : "Codex", plan: null, windows: [], note: null, status: "unavailable", message: null, updated_at: null };
+function empty(p: Provider): ProviderUsage {
+  return { provider: p, name: p === "claude" ? "Claude" : p === "codex" ? "Codex" : "Gemini", plan: null, windows: [], note: null, status: "unavailable", message: null, updated_at: null };
 }
 
 // --- Claude -------------------------------------------------------------------------------------
@@ -231,4 +234,33 @@ function fetchCodex(): Promise<ProviderUsage> {
 
 function clamp(n: number): number {
   return Math.min(100, Math.max(0, n));
+}
+
+// --- Antigravity ---------------------------------------------------------------------------------
+
+// `agy usage --json`: per model group ("Gemini Models", "Claude and GPT models"), a weekly and a
+// 5-hour bucket with the part that remains. Gemini always; another group only when it was used.
+function fetchAgy(): Promise<ProviderUsage> {
+  return new Promise((resolve, reject) => {
+    execFile(AGY_BIN(), ["usage", "--json"], { timeout: TIMEOUT_MS }, (err, stdout) => {
+      if (err) return reject(new UsageError((err as NodeJS.ErrnoException).code === "ENOENT" ? "Antigravity is not installed." : "Run agy once and sign in to see its usage."));
+      let data: any;
+      try {
+        data = JSON.parse(stdout);
+      } catch {
+        return reject(new UsageError("Antigravity gave no usage."));
+      }
+      const groups: any[] = data?.command?.data?.groups ?? [];
+      const windows: UsageWindow[] = [];
+      for (const g of groups) {
+        const gemini = /gemini/i.test(g.name ?? "");
+        const buckets = (g.buckets ?? []).filter((b: any) => typeof b.remaining_fraction === "number");
+        if (!gemini && buckets.every((b: any) => b.remaining_fraction >= 1)) continue;
+        const group = gemini ? "" : `${String(g.name).replace(/ models$/i, "")} · `;
+        for (const b of buckets.sort((a: any, c: any) => (a.window === "5h" ? -1 : 0) - (c.window === "5h" ? -1 : 0)))
+          windows.push({ label: group + (b.window === "5h" ? "Session (5h)" : b.window === "weekly" ? "Weekly" : String(b.name ?? b.window)), used_percent: clamp(Math.round((1 - b.remaining_fraction) * 1000) / 10), resets_at: b.reset_time ? Date.parse(b.reset_time) : null });
+      }
+      resolve({ ...empty("agy"), plan: "Antigravity", windows, status: "ok", updated_at: Date.now() });
+    });
+  });
 }
