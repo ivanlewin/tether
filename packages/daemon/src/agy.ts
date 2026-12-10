@@ -5,7 +5,7 @@
 // writes its own copy of each session, from the protocol's updates, as a JSONL file in Claude
 // Code's format (AGY_DIR/<session id>.jsonl): the index, search, the conversation view and the
 // joined view of a conversation read it like any Claude Code session. See DESIGN.md, "Antigravity".
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -68,6 +68,8 @@ class AgyLog {
   private last: string | null = null;
   private cwd: string;
   private id: string;
+  // The git branch, as Claude Code writes it in each record: the list groups sessions by it.
+  private branch: string | null = null;
   constructor(id: string, cwd: string) {
     this.id = id;
     this.cwd = cwd;
@@ -85,10 +87,16 @@ class AgyLog {
   }
   private write(type: string, message: unknown, extra: Record<string, unknown> = {}) {
     const uuid = randomUUID();
-    appendFileSync(this.path, JSON.stringify({ type, uuid, parentUuid: this.last, timestamp: new Date().toISOString(), sessionId: this.id, cwd: this.cwd, entrypoint: "agy", message, ...extra }) + "\n");
+    appendFileSync(this.path, JSON.stringify({ type, uuid, parentUuid: this.last, timestamp: new Date().toISOString(), sessionId: this.id, cwd: this.cwd, gitBranch: this.branch, entrypoint: "agy", message, ...extra }) + "\n");
     this.last = uuid;
   }
   user(content: string | any[]) {
+    // Read at the start of each turn: the branch can change during a session.
+    try {
+      this.branch = execFileSync("git", ["-C", this.cwd, "branch", "--show-current"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 }).trim() || null;
+    } catch {
+      this.branch = null;
+    }
     this.write("user", { role: "user", content });
   }
   text(text: string) {
