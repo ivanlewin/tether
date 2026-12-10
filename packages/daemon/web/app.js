@@ -1329,6 +1329,26 @@ async function openMcp() {
   await load();
 }
 
+// Paste to write: a paste outside a text field (after a click in the conversation, for example)
+// goes to the message box, as typing does. Pictures and files become attachments.
+document.addEventListener("paste", (e) => {
+  const t = e.target;
+  if (t.closest?.("input, textarea, select, [contenteditable=''], [contenteditable=true]") || text.contains(t)) return;
+  if ($("composer").hidden || text.disabled || document.querySelector(".lightbox, .mcp-back")) return;
+  const files = [...(e.clipboardData?.files || [])];
+  const pasted = e.clipboardData?.getData("text/plain") ?? "";
+  if (!files.length && !pasted) return;
+  e.preventDefault();
+  text.focus();
+  if (files.length) addFiles(files);
+  else {
+    const at = text.value.length;
+    text.value = text.value + pasted;
+    text.setSelectionRange(at + pasted.length, at + pasted.length);
+    text.dispatchEvent(new Event("input")); // the box grows, and the draft is saved
+  }
+});
+
 // --- completion ----------------------------------------------------------------------------------
 // As in Claude Code: "/" at the start for commands and skills, "@" for the files and folders of the
 // session's folder (Claude Code attaches the file), and "~/", "./" or "/…" for any path. The daemon
