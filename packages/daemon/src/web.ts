@@ -16,7 +16,7 @@ import { saveAttachment, attachments, attachedPicture, AttachError, MAX_UPLOAD }
 import { imageOf } from "./transcript.ts";
 import { codexFiles, codexId } from "./codex-history.ts";
 import { syncCodexTitles } from "./codex-titles.ts";
-import { selectionOf, validateSelection } from "./selection.ts";
+import { selectionOf, validateSelection, type Agent } from "./selection.ts";
 import { agyModels } from "./agy.ts";
 import { rootOf, partsOf, conversationItems, conversationSelection, conversationState, sendInConversation, workingPart } from "./conversation.ts";
 import { CodexRpc } from "./codex-rpc.ts";
@@ -149,7 +149,7 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
     }
     const what = url.pathname.slice("/complete/".length);
     if (what === "commands")
-      commands(cwd, url.searchParams.get("session") ?? undefined)
+      commands(cwd, url.searchParams.get("session") ?? undefined, (["claude", "codex", "agy"].includes(url.searchParams.get("agent") ?? "") ? url.searchParams.get("agent") : "claude") as Agent)
         .then((list) => send(200, { commands: list }))
         .catch((e) => send(502, { error: "commands", message: e instanceof Error ? e.message : String(e) }));
     else if (what === "files") send(200, { files: files(cwd, url.searchParams.get("q") ?? "") });

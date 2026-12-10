@@ -23,6 +23,14 @@ export function agyFiles(): string[] {
 
 export const isAgyPath = (path: string) => dirname(path) === AGY_DIR;
 
+// The commands and skills that Antigravity reported, per folder (it reports them in a session only):
+// the "/" menu uses them when no Antigravity session runs.
+const commandsSeen = new Map<string, { name: string; description: string; argumentHint: string }[]>();
+let lastCommands: { name: string; description: string; argumentHint: string }[] = [];
+export function agyCommandsSeen(cwd: string) {
+  return commandsSeen.get(cwd) ?? lastCommands;
+}
+
 // The models of the person's plan (`agy models`: "id<TAB>name" per line).
 let modelCache: { at: number; list: Promise<{ id: string; name: string }[]> } | null = null;
 export function agyModels(): Promise<{ id: string; name: string }[]> {
@@ -305,6 +313,8 @@ export class AgyRun {
         break;
       case "available_commands_update":
         this.commandList = (u.availableCommands ?? []).map((c: any) => ({ name: String(c.name), description: String(c.description ?? ""), argumentHint: String(c.input?.hint ?? "") }));
+        commandsSeen.set(this.opts.cwd, this.commandList);
+        lastCommands = this.commandList;
         break;
     }
   }

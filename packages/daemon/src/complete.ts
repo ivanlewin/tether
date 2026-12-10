@@ -4,9 +4,11 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { selectionOf } from "./selection.ts";
 import { probeCommands } from "./claude.ts";
 import { runCommands } from "./runner.ts";
+import { partFor } from "./conversation.ts";
+import { agyCommandsSeen } from "./agy.ts";
+import type { Agent } from "./selection.ts";
 
 export type Command = { name: string; description: string; hint: string; builtin: boolean };
 
@@ -29,11 +31,19 @@ function clean(list: { name: string; description?: string; argumentHint?: string
   return out;
 }
 
-// The session's own list when Tether runs it now; otherwise Claude Code's list for the folder.
-export async function commands(cwd: string, session_id?: string): Promise<Command[]> {
-  if (session_id && selectionOf(session_id).agent === "codex") return [];
-  const live = session_id ? runCommands(session_id) : null;
-  if (live) return clean(await live);
+// The commands of the agent in the picker: the list of its session when Tether runs it now;
+// otherwise, for Claude Code, its list for the folder, and for Antigravity the last list it reported.
+// Codex offers no slash commands to apps.
+export async function commands(cwd: string, session_id?: string, agent: Agent = "claude"): Promise<Command[]> {
+  if (agent === "codex") return [];
+  // The agent's own session in the conversation (another agent's session has other commands).
+  const part = session_id ? partFor(session_id, agent) : null;
+  const live = part ? runCommands(part) : null;
+  if (live) {
+    const list = clean(await live);
+    if (list.length) return list;
+  }
+  if (agent === "agy") return clean(agyCommandsSeen(cwd));
   const hit = commandCache.get(cwd);
   if (hit && Date.now() - hit.at < COMMANDS_TTL) return hit.list;
   const list = probeCommands(cwd).then(clean);

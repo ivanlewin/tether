@@ -1271,17 +1271,21 @@ async function acLoad(t, cwd) {
   let items = [];
   try {
     if (t.kind === "cmd") {
-      if (agentPick.value === "codex") return acClose();
-      const key = cwd + "\0" + (newCwd ? "" : current || "");
+      // The commands of the agent in the picker (Codex offers none to apps).
+      const agent = agentPick.value;
+      if (agent === "codex") return acShow(t, [], "Codex has no / commands in Tether.");
+      const key = cwd + "\0" + (newCwd ? "" : current || "") + "\0" + agent;
       if (!cmdCache.has(key)) {
         acShow(t, null); // "Loading…" the first time (Claude Code starts to tell its list)
-        const q = new URLSearchParams({ cwd });
+        const q = new URLSearchParams({ cwd, agent });
         if (!newCwd && current) q.set("session", current);
         const p = fetch(`/complete/commands?${q}`).then((r) => r.json()).then((j) => j.commands || []);
         cmdCache.set(key, p);
-        p.catch(() => cmdCache.delete(key));
+        // An empty or failed list is asked for again next time.
+        p.then((list) => { if (!list.length) cmdCache.delete(key); }, () => cmdCache.delete(key));
       }
       const all = await cmdCache.get(key);
+      if (!all.length) return acShow(t, [], agent === "agy" ? "Antigravity's commands show after its first message here." : "No command or skill matches.");
       const q = t.query.toLowerCase();
       const rank = (c) => cmdScore(c, q);
       // Your own skills (user and project) first, then Claude Code's commands, then plugin skills
@@ -1377,12 +1381,12 @@ const AC_ICON = {
   dir: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
 };
 
-function acShow(t, items) {
+function acShow(t, items, empty) {
   ac = { ...t, items: items || [], sel: 0, loading: !items };
   acBox.hidden = false;
   text.setAttribute("aria-expanded", "true");
   if (!items) return acBox.replaceChildren(el("div", "ac-note", "Loading…"));
-  if (!items.length) return acBox.replaceChildren(el("div", "ac-note", t.kind === "cmd" ? "No command or skill matches." : "Nothing matches."));
+  if (!items.length) return acBox.replaceChildren(el("div", "ac-note", empty ?? (t.kind === "cmd" ? "No command or skill matches." : "Nothing matches.")));
   const out = [];
   let group = null;
   items.forEach((it, i) => {
