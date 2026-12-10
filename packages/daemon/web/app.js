@@ -1232,6 +1232,103 @@ try {
   }
 } catch {}
 
+// --- MCP panel (/mcp) ---------------------------------------------------------------------------
+// The MCP servers of the agent in the picker, with the actions that the agent offers to apps
+// (the daemon's mcp.ts): Claude Code reconnects, enables and disables; Codex signs in and reads its
+// configuration again; Antigravity enables and disables.
+
+const MCP_STATUS = { connected: "Connected", failed: "Failed", "needs-auth": "Needs sign-in", pending: "Connecting", disabled: "Disabled", configured: "Configured" };
+
+async function openMcp() {
+  const cwd = acCwd();
+  if (!cwd) return setStatus("Open a session or choose a folder first.", true);
+  document.querySelector(".mcp-back")?.remove();
+  const agent = agentPick.value;
+  const back = el("div", "mcp-back");
+  const box = el("div", "mcp");
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-label", `MCP servers of ${AGENT_NAMES[agent]}`);
+  const head = el("div", "mcp-head");
+  head.appendChild(el("h2", null, `MCP servers · ${AGENT_NAMES[agent]}`));
+  const refresh = el("button", "qbtn", "Refresh");
+  refresh.type = "button";
+  const shut = el("button", "qicon", "×");
+  shut.type = "button";
+  shut.setAttribute("aria-label", "Close");
+  head.append(refresh, shut);
+  const note = el("div", "mcp-note");
+  const list = el("div", "mcp-list");
+  box.append(head, note, list);
+  back.appendChild(box);
+  document.body.appendChild(back);
+  const close = () => { back.remove(); document.removeEventListener("keydown", esc, true); text.focus(); };
+  const esc = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
+  document.addEventListener("keydown", esc, true);
+  back.onclick = (e) => { if (e.target === back) close(); };
+  shut.onclick = close;
+  const session = !newCwd && current ? current : null;
+
+  const act = async (action, name, b) => {
+    if (b) b.disabled = true;
+    note.textContent = "Working…";
+    const r = await post("/mcp", { agent, cwd, session, action, name }).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : { message: "The Tether daemon does not answer." };
+    if (!r?.ok) { note.textContent = j.message || `Error ${r?.status}`; note.classList.add("err"); if (b) b.disabled = false; return; }
+    if (j.url) {
+      if (EMBED === "vscode") parent.postMessage({ type: "open", url: j.url }, "*");
+      else window.open(j.url, "_blank", "noopener");
+    }
+    await load(j.message);
+  };
+
+  async function load(message) {
+    note.classList.remove("err");
+    note.textContent = "Loading the servers…";
+    list.replaceChildren();
+    refresh.disabled = true;
+    const q = new URLSearchParams({ agent, cwd });
+    if (session) q.set("session", session);
+    let p;
+    try {
+      const r = await fetch(`/mcp?${q}`);
+      p = await r.json();
+      if (!r.ok) throw new Error(p.message || `Error ${r.status}`);
+    } catch (e) {
+      note.textContent = e.message;
+      note.classList.add("err");
+      refresh.disabled = false;
+      return;
+    }
+    refresh.disabled = false;
+    note.textContent = [message, p.note].filter(Boolean).join(" ");
+    if (p.actions.includes("reload")) {
+      const rl = el("button", "qbtn", "Read the configuration again");
+      rl.type = "button";
+      rl.onclick = () => act("reload", undefined, rl);
+      list.appendChild(rl);
+    }
+    if (!p.servers.length) list.appendChild(el("div", "mcp-empty", `${AGENT_NAMES[agent]} has no MCP servers here.`));
+    for (const sv of p.servers) {
+      const row = el("div", "mcp-row");
+      const dot = el("span", "mcp-dot " + sv.status);
+      const main = el("div", "mcp-main");
+      const meta = [MCP_STATUS[sv.status] ?? sv.status, sv.tools != null ? `${sv.tools} tool${sv.tools === 1 ? "" : "s"}` : null, sv.source, sv.url].filter(Boolean).join(" · ");
+      main.append(el("div", "mcp-name", sv.name), el("div", "mcp-meta", meta));
+      if (sv.error) main.appendChild(el("div", "mcp-error", sv.error));
+      const btns = el("div", "mcp-btns");
+      const add = (label, action) => { const b = el("button", "qbtn", label); b.type = "button"; b.onclick = () => act(action, sv.name, b); btns.appendChild(b); };
+      if (p.actions.includes("login") && sv.status === "needs-auth") add("Sign in", "login");
+      if (p.actions.includes("reconnect") && sv.status !== "disabled") add("Reconnect", "reconnect");
+      if (p.actions.includes("enable") && sv.status === "disabled") add("Enable", "enable");
+      else if (p.actions.includes("disable") && sv.status !== "disabled") add("Disable", "disable");
+      row.append(dot, main, btns);
+      list.appendChild(row);
+    }
+  }
+  refresh.onclick = () => load();
+  await load();
+}
+
 // --- completion ----------------------------------------------------------------------------------
 // As in Claude Code: "/" at the start for commands and skills, "@" for the files and folders of the
 // session's folder (Claude Code attaches the file), and "~/", "./" or "/…" for any path. The daemon
@@ -1271,9 +1368,8 @@ async function acLoad(t, cwd) {
   let items = [];
   try {
     if (t.kind === "cmd") {
-      // The commands of the agent in the picker (Codex offers none to apps).
+      // The commands of the agent in the picker (for Codex: its skills).
       const agent = agentPick.value;
-      if (agent === "codex") return acShow(t, [], "Codex has no / commands in Tether.");
       const key = cwd + "\0" + (newCwd ? "" : current || "") + "\0" + agent;
       if (!cmdCache.has(key)) {
         acShow(t, null); // "Loading…" the first time (Claude Code starts to tell its list)
@@ -1285,7 +1381,9 @@ async function acLoad(t, cwd) {
         p.then((list) => { if (!list.length) cmdCache.delete(key); }, () => cmdCache.delete(key));
       }
       const all = await cmdCache.get(key);
-      if (!all.length) return acShow(t, [], agent === "agy" ? "Antigravity's commands show after its first message here." : "No command or skill matches.");
+      // Tether's own commands, for every agent: they open a panel here, they do not go to the agent.
+      const own = TETHER_COMMANDS.filter((c) => cmdScore(c, t.query.toLowerCase()) < Infinity).map((c) => ({ label: "/" + c.name, desc: c.description.replace("AGENT", AGENT_NAMES[agent]), group: "Tether", icon: "cmd", insert: "", action: c.name }));
+      if (!all.length && !own.length) return acShow(t, [], agent === "agy" ? "Antigravity's commands show after its first message here." : agent === "codex" ? "Codex has no skills in this folder." : "No command or skill matches.");
       const q = t.query.toLowerCase();
       const rank = (c) => cmdScore(c, q);
       // Your own skills (user and project) first, then Claude Code's commands, then plugin skills
@@ -1298,6 +1396,8 @@ async function acLoad(t, cwd) {
         .sort((a, b) => (q ? a[0] - b[0] : 0) || kind(a[1]) - kind(b[1]) || a[1].name.localeCompare(b[1].name))
         .slice(0, q ? 80 : 1000)
         .map(([, c]) => ({ label: "/" + c.name, hint: c.hint, desc: c.description, group: q ? "Commands and skills" : GROUP[kind(c)], icon: c.builtin ? "cmd" : "skill", insert: "/" + c.name + " " }));
+      // The agent's own command with a Tether command's name (Claude Code's /mcp is a terminal menu).
+      items = [...own, ...items.filter((it) => !TETHER_COMMANDS.some((c) => it.label === "/" + c.name))];
     } else if (t.kind === "file") {
       const j = await (await fetch(`/complete/files?${new URLSearchParams({ cwd, q: t.query })}`)).json();
       items = (j.files || []).filter((f) => f.path !== t.query).map((f) => ({ label: f.path, group: "Files in " + home(cwd), icon: f.dir ? "dir" : "file", insert: "@" + f.path + (f.dir ? "" : " "), more: f.dir }));
@@ -1374,6 +1474,9 @@ function cmdScore(c, typed) {
   return Infinity;
 }
 
+// Tether's own "/" commands (they open a panel in the page).
+const TETHER_COMMANDS = [{ name: "mcp", description: "MCP servers of AGENT: status, reconnect, enable or disable", builtin: true }];
+
 const AC_ICON = {
   cmd: '<path d="M10 20 14 4"/>',
   skill: '<path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z"/>',
@@ -1433,6 +1536,16 @@ function acClose() {
 function acAccept(i) {
   const it = ac?.items[i];
   if (!it) return;
+  if (it.action) {
+    // A Tether command: take its word out of the box and open its panel.
+    const v = text.value;
+    text.value = v.slice(0, ac.from) + v.slice(ac.to);
+    text.setSelectionRange(ac.from, ac.from);
+    grow();
+    acClose();
+    if (it.action === "mcp") openMcp();
+    return;
+  }
   const v = text.value;
   text.value = v.slice(0, ac.from) + it.insert + v.slice(ac.to);
   const at = ac.from + it.insert.length;
@@ -1493,7 +1606,7 @@ function sendOrStop() {
   const stopNow = working && !canSend();
   $("stop").hidden = !stopNow;
   $("go").hidden = stopNow;
-  $("go").disabled = text.disabled || changingAgent() || !canSend();
+  $("go").disabled = text.disabled || !canSend();
   const tip = working ? "Add to the queue (Enter)" : "Send (Enter)";
   $("go").title = tip;
   $("go").setAttribute("aria-label", working ? "Add to the queue" : "Send");
@@ -1814,7 +1927,15 @@ async function stop() {
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const msg = text.value.trim();
-  if ((!msg && !atts.length) || text.disabled || changingAgent()) return;
+  // The picker's agent gets the message, in this conversation (no confirmation any more).
+  if ((!msg && !atts.length) || text.disabled) return;
+  // Tether's own command, typed and sent: open its panel, send nothing.
+  if (msg === "/mcp" && !atts.length) {
+    text.value = "";
+    grow();
+    saveDraft();
+    return openMcp();
+  }
   const cwd = newCwd || sess?.cwd || startedIn;
   if (!cwd) return setStatus("The folder of this session is not known yet. Try again in a moment.", true);
   if (atts.some((a) => a.state === "up")) {

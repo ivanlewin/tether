@@ -93,6 +93,11 @@ export class ClaudeRun {
     return this.q.supportedCommands();
   }
 
+  // The session's MCP servers (Tether's /mcp panel, mcp.ts).
+  mcp(): Query {
+    return this.q;
+  }
+
   get asking(): Ask | null {
     return [...this.pending.values()][0]?.ask ?? null;
   }
@@ -221,12 +226,18 @@ export class ClaudeRun {
 // The commands that Claude Code accepts in a folder, without a session: Claude Code starts, says
 // what it has, and ends. No prompt goes to the model.
 export async function probeCommands(cwd: string): Promise<SlashCommand[]> {
+  return probe(cwd, (q) => q.supportedCommands());
+}
+
+// Claude Code for a moment in a folder, without a session and without a prompt to the model: for
+// its command list, or its MCP servers.
+export async function probe<T>(cwd: string, fn: (q: Query) => Promise<T>, timeoutMs = 20_000): Promise<T> {
   async function* none(): AsyncGenerator<SDKUserMessage> {
     await new Promise(() => {});
   }
   const q = query({ prompt: none(), options: { cwd, pathToClaudeCodeExecutable: CLAUDE_BIN, env: childEnv() } });
   try {
-    return await Promise.race([q.supportedCommands(), new Promise<never>((_, b) => setTimeout(() => b(new Error("Claude Code did not answer.")), 20_000))]);
+    return await Promise.race([fn(q), new Promise<never>((_, b) => setTimeout(() => b(new Error("Claude Code did not answer.")), timeoutMs))]);
   } finally {
     q.close?.();
   }

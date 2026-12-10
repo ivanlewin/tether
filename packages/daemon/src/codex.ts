@@ -21,8 +21,16 @@ export class CodexRun {
     // A startup failure is reported even before the first send.
     void this.ready.catch((e) => this.fail(e));
   }
+  // The skills of the folder (name → path): "/name …" at the start of a message names one.
+  private skills = new Map<string, string>();
   private async start() {
     await this.rpc.initialize();
+    try {
+      const s: any = await Promise.race([this.rpc.request("skills/list", { cwds: [this.opts.cwd] }), new Promise((_, no) => setTimeout(() => no(new Error("no skills")), 5000))]);
+      for (const e of s.data ?? []) for (const k of e.skills ?? []) if (k.enabled !== false) this.skills.set(k.name, k.path);
+    } catch {
+      // An older Codex without skills/list: messages go as text.
+    }
     const config = await this.rpc.request("config/read", { cwd: this.opts.cwd, includeLayers: false });
     const instructions = [config.config?.developer_instructions, this.opts.appendSystemPrompt].filter(Boolean).join("\n\n");
     const r = await this.rpc.request(this.opts.resume ? "thread/resume" : "thread/start", {
@@ -39,9 +47,19 @@ export class CodexRun {
     this.lastText = "";
     this.opts.onEvent({ type: "busy" });
     this.starting = this.ready.then(async () => {
-      const blocks = typeof input === "string" ? [{ type: "text", text: input, text_elements: [] }] : input.map((b) => b.type === "image"
+      const blocks: any[] = typeof input === "string" ? [{ type: "text", text: input, text_elements: [] }] : input.map((b) => b.type === "image"
         ? { type: "image", url: `data:${b.source.media_type};base64,${b.source.data}` }
         : { type: "text", text: b.text, text_elements: [] });
+      // "/skill-name the rest": the skill as Codex's own skill item, then the rest as text. (A
+      // context block from another agent can come first: the skill name is after it.)
+      const at = blocks.findIndex((b) => b.type === "text");
+      if (at >= 0) {
+        const t: string = blocks[at].text;
+        const ctx = t.startsWith("<tether-context") && t.includes("</tether-context>") ? t.slice(0, t.indexOf("</tether-context>") + 17) : "";
+        const m = t.slice(ctx.length).trimStart().match(/^\/([\w:.-]+)(?:\s+([\s\S]*))?$/);
+        const path = m ? this.skills.get(m[1]) : undefined;
+        if (m && path) blocks.splice(at, 1, ...(ctx ? [{ type: "text", text: ctx, text_elements: [] }] : []), { type: "skill", name: m[1], path }, ...(m[2]?.trim() ? [{ type: "text", text: m[2], text_elements: [] }] : []));
+      }
       const r = await this.rpc.request("turn/start", { threadId: this.session_id, input: blocks, ...(this.opts.model ? { model: this.opts.model } : {}) });
       if (this.busy) this.turn = r.turn.id;
     }).catch((e) => this.fail(e));

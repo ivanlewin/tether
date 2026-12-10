@@ -18,6 +18,7 @@ import { codexFiles, codexId } from "./codex-history.ts";
 import { syncCodexTitles } from "./codex-titles.ts";
 import { selectionOf, validateSelection, type Agent } from "./selection.ts";
 import { agyModels } from "./agy.ts";
+import { mcpPanel, mcpAct, McpError } from "./mcp.ts";
 import { rootOf, partsOf, conversationItems, conversationSelection, conversationState, sendInConversation, workingPart } from "./conversation.ts";
 import { CodexRpc } from "./codex-rpc.ts";
 import { commands, files, paths } from "./complete.ts";
@@ -82,10 +83,21 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
   };
   if (req.method === "POST") {
     const action = url.pathname.match(/^\/sessions\/([0-9a-f-]{36})\/(interrupt|answer|queue)$/);
-    if (url.pathname !== "/run" && url.pathname !== "/attachments" && !action) return false;
+    if (url.pathname !== "/run" && url.pathname !== "/attachments" && url.pathname !== "/mcp" && !action) return false;
     // The same rule as every other write: a header that a cross-site page cannot send.
     if (req.headers["x-tether"] !== "1") {
       send(403, { error: "forbidden" });
+      return true;
+    }
+    if (url.pathname === "/mcp") {
+      void (async () => {
+        let raw = "";
+        for await (const chunk of req) raw += chunk;
+        const b = raw ? JSON.parse(raw) : {};
+        if (!["claude", "codex", "agy"].includes(b.agent) || typeof b.cwd !== "string" || !isAbsolute(b.cwd)) throw new McpError("agent and cwd are required.");
+        if (!["reconnect", "enable", "disable", "login", "reload"].includes(b.action)) throw new McpError("Unknown action.");
+        send(200, await mcpAct(b.agent, b.cwd, typeof b.session === "string" ? b.session : undefined, b.action, typeof b.name === "string" ? b.name : undefined));
+      })().catch((e) => send(e instanceof McpError ? 400 : 502, { error: "mcp", message: e instanceof Error ? e.message : String(e) }));
       return true;
     }
     if (url.pathname === "/attachments") {
@@ -137,6 +149,20 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
         finally { rpc.close(); }
       })();
     }
+    return true;
+  }
+
+  // Tether's /mcp panel (mcp.ts).
+  if (url.pathname === "/mcp") {
+    const agent = url.searchParams.get("agent") ?? "claude";
+    const cwd = url.searchParams.get("cwd") ?? "";
+    if (!["claude", "codex", "agy"].includes(agent) || !isAbsolute(cwd)) {
+      send(400, { error: "bad_request" });
+      return true;
+    }
+    mcpPanel(agent as Agent, cwd, url.searchParams.get("session") ?? undefined)
+      .then((p) => send(200, p))
+      .catch((e) => send(502, { error: "mcp", message: e instanceof Error ? e.message : String(e) }));
     return true;
   }
 

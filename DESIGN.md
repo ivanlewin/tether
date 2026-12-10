@@ -740,6 +740,15 @@ in `agy/<session id>.jsonl` next to the index: the index, search and the views r
 Claude Code session. Models come from `agy models` (the person's plan: the free plan has only
 Hydrogen). Rename and move are refused (Antigravity's storage would not follow); archive works.
 
+**Commands per agent and /mcp (2026-12-10).** The "/" menu shows the commands of the agent in the
+picker: Claude Code's own list (with the person's skills), Codex's skills (`skills/list`; a message
+that starts with "/skill" goes to Codex as its `skill` input item), and Antigravity's reported
+commands. Tether's own `/mcp`, for every agent, opens a panel with the agent's MCP servers
+(`mcp.ts`): Claude Code through the SDK (status, and reconnect when Tether runs the session; enable
+and disable, which Claude Code saves in its project settings, as in its own /mcp menu), Codex
+through its app-server (status, sign in, read the configuration again), Antigravity through its
+`mcp_config.json` and `agy mcp enable|disable`.
+
 **Superseded (2026-12-09): one conversation, several agents.** The person found it cumbersome
 that a change of agent cloned the conversation into a new one. Now `conversation.ts` treats a
 chain of native sessions as one conversation: the root session and the sessions that continued it

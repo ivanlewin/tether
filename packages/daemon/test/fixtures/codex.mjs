@@ -21,6 +21,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   const reply = (result) => emit({ id: m.id, result });
   if (m.method === 'initialize') reply({});
   else if (m.method === 'config/read') reply({ config: { developer_instructions: 'Keep my project conventions.' } });
+  else if (m.method === 'skills/list') reply({ data: [{ cwd: m.params.cwds?.[0] ?? '', skills: [{ name: 'fixture-skill', description: 'A test skill', path: '/tmp/fixture-skill/SKILL.md', scope: 'repo', enabled: true }] }] });
   else if (m.method === 'model/list') reply({ data: [{ model: 'test-model', displayName: 'Test model' }], nextCursor: null });
   else if (m.method === 'thread/start' || m.method === 'thread/resume') {
     if (m.method === 'thread/start') record('session_meta', { id, cwd: m.params.cwd, git: { branch: 'main' } });

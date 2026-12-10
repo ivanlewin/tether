@@ -7,6 +7,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { probeCommands } from "./claude.ts";
 import { runCommands } from "./runner.ts";
 import { partFor } from "./conversation.ts";
+import { CodexRpc } from "./codex-rpc.ts";
 import { agyCommandsSeen } from "./agy.ts";
 import type { Agent } from "./selection.ts";
 
@@ -35,7 +36,7 @@ function clean(list: { name: string; description?: string; argumentHint?: string
 // otherwise, for Claude Code, its list for the folder, and for Antigravity the last list it reported.
 // Codex offers no slash commands to apps.
 export async function commands(cwd: string, session_id?: string, agent: Agent = "claude"): Promise<Command[]> {
-  if (agent === "codex") return [];
+  if (agent === "codex") return codexSkills(cwd);
   // The agent's own session in the conversation (another agent's session has other commands).
   const part = session_id ? partFor(session_id, agent) : null;
   const live = part ? runCommands(part) : null;
@@ -49,6 +50,27 @@ export async function commands(cwd: string, session_id?: string, agent: Agent = 
   const list = probeCommands(cwd).then(clean);
   commandCache.set(cwd, { at: Date.now(), list });
   list.catch(() => commandCache.delete(cwd));
+  return list;
+}
+
+// Codex's skills for the folder (its app-server's skills/list), as "/" items.
+const codexCache = new Map<string, { at: number; list: Promise<Command[]> }>();
+function codexSkills(cwd: string): Promise<Command[]> {
+  const hit = codexCache.get(cwd);
+  if (hit && Date.now() - hit.at < COMMANDS_TTL) return hit.list;
+  const list = (async () => {
+    const rpc = new CodexRpc(cwd);
+    try {
+      await rpc.initialize();
+      const r: any = await rpc.request("skills/list", { cwds: [cwd] });
+      const skills = (r.data ?? []).flatMap((e: any) => e.skills ?? []).filter((k: any) => k.enabled !== false);
+      return clean(skills.map((k: any) => ({ name: k.name, description: k.shortDescription ?? k.description ?? "" })));
+    } finally {
+      rpc.close();
+    }
+  })();
+  codexCache.set(cwd, { at: Date.now(), list });
+  list.catch(() => codexCache.delete(cwd));
   return list;
 }
 

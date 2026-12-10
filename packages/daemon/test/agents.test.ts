@@ -112,6 +112,18 @@ test('agent selection, native history, handoff, permissions, interruption and qu
       assert.equal(r.status, 200);
       await until(() => turns().at(-1) === 'And now?' && !stateOf(codex)?.busy);
     });
+    await t.test('Codex skills: in the / list, and sent as skill items', async () => {
+      const list = await (await call(`/complete/commands?cwd=${encodeURIComponent(root)}&session=${claude}&agent=codex`)).json();
+      assert.deepEqual(list.commands.map((c: any) => c.name), ['fixture-skill']);
+      const r = await call('/run', { cwd: root, session_id: claude, text: '/fixture-skill do it', agent: 'codex' });
+      assert.equal(r.status, 200, await r.clone().text());
+      const starts = () => readFileSync(join(process.env.TETHER_CODEX_HOME!, 'rpc.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((c) => c.method === 'turn/start');
+      await until(() => starts().some((c) => c.params.input.some((b: any) => b.type === 'skill')) && !stateOf(codex)?.busy);
+      const input = starts().at(-1).params.input;
+      assert.deepEqual(input.map((b: any) => b.type), ['skill', 'text']);
+      assert.equal(input[0].name, 'fixture-skill');
+      assert.equal(input[1].text, 'do it');
+    });
     await t.test('permission requests wait for an explicit answer', async () => {
       await send({ cwd: root, session_id: codex, text: 'ask permission' });
       await until(() => !!stateOf(codex)?.asks.length);
