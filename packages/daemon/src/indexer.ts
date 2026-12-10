@@ -4,6 +4,7 @@ import { openSync, readSync, closeSync, statSync, readdirSync, existsSync } from
 import { homedir } from "node:os";
 import { join, basename } from "node:path";
 import { codexFiles, codexId, codexRecord, codexUserSession } from "./codex-history.ts";
+import { agyFiles, isAgyPath } from "./agy.ts";
 import { syncCodexTitles } from "./codex-titles.ts";
 import { parseLine } from "./parse.ts";
 import { resolveRepos } from "./repo.ts";
@@ -36,7 +37,7 @@ export function listSessionFiles(root = CLAUDE_PROJECTS): string[] {
 
 export function indexAll(db: DatabaseSync, root = CLAUDE_PROJECTS): IndexStats {
   const t0 = performance.now();
-  const files = [...listSessionFiles(root), ...codexFiles()];
+  const files = [...listSessionFiles(root), ...codexFiles(), ...agyFiles()];
   let files_indexed = 0;
   let messages_added = 0;
   for (const path of files) {
@@ -79,7 +80,7 @@ export function indexFile(db: DatabaseSync, path: string): number | null {
       deleteSession(db, session_id);
       offset = 0;
     }
-    ensureSession(db, session_id, path, isCodex ? "codex" : "claude");
+    ensureSession(db, session_id, path, isCodex ? "codex" : isAgyPath(path) ? "agy" : "claude");
     const { consumed, added } = readFrom(db, path, session_id, offset, st.size);
     db.prepare(
       `insert into files(path, session_id, size, mtime_ms, offset) values (?, ?, ?, ?, ?)

@@ -8,7 +8,7 @@ control sessions remotely, and talk to them by voice.
 | Topic             | Decision                                                                                   |
 | ----------------- | ------------------------------------------------------------------------------------------ |
 | Session ownership | Daemon owns remote sessions (Claude Agent SDK) + a "take it with me" resume handoff, with a lock |
-| Agents in v1      | Claude Code + Codex, selectable models; one conversation can change agent with the picker (conversation.ts).                      |
+| Agents in v1      | Claude Code + Codex + Antigravity (Gemini 4), selectable models; one conversation can change agent with the picker.              |
 | Build order       | 1. daemon + search → 3. voice on the Mac (talks to Claude Code) → 2. iOS remote control → voice in the iOS app |
 | Network (phase 2) | Tailscale (private, no server)                                                             |
 | Voice (phase 3)   | Like ChatGPT voice, but the agent is Claude Code: GPT-Live (client delegation) is only the voice; every task goes to Claude Code. A web page on the Mac first, later the iOS app |
@@ -727,6 +727,18 @@ Native Codex rollout files are indexed and translated for the conversation view 
 `codex-history.ts`. Claude file mutations are rejected for Codex histories because Codex also
 owns a separate metadata database. Open rollout files provide best-effort detection of other
 Codex owners; it is not a distributed ownership lock.
+
+**Antigravity (2026-12-09).** Google's Gemini 4 models (Carbon, Neon, Hydrogen) run through the
+Antigravity CLI, `agy` (the Gemini CLI moved to Google's enterprise plans and is not tuned for
+Gemini 4). `agy.ts` drives `agy acp`, the Agent Client Protocol over stdio: `session/new` (with
+Tether's prompt appended through `_meta.antigravity.systemPrompt`), `session/resume`,
+`session/set_model`, `session/prompt` (text and pictures), `session/cancel`, and
+`session/request_permission` as Tether's permission questions; Tether offers no file or terminal
+capabilities, so Antigravity uses its own tools. Antigravity keeps conversations in its own
+database, so Tether writes its own copy of each session from the updates, as Claude Code records,
+in `agy/<session id>.jsonl` next to the index: the index, search and the views read it like a
+Claude Code session. Models come from `agy models` (the person's plan: the free plan has only
+Hydrogen). Rename and move are refused (Antigravity's storage would not follow); archive works.
 
 **Superseded (2026-12-09): one conversation, several agents.** The person found it cumbersome
 that a change of agent cloned the conversation into a new one. Now `conversation.ts` treats a

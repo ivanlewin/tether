@@ -17,6 +17,7 @@ import { imageOf } from "./transcript.ts";
 import { codexFiles, codexId } from "./codex-history.ts";
 import { syncCodexTitles } from "./codex-titles.ts";
 import { selectionOf, validateSelection } from "./selection.ts";
+import { agyModels } from "./agy.ts";
 import { rootOf, partsOf, conversationItems, conversationSelection, conversationState, sendInConversation, workingPart } from "./conversation.ts";
 import { CodexRpc } from "./codex-rpc.ts";
 import { commands, files, paths } from "./complete.ts";
@@ -113,7 +114,9 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
   }
 
   if (url.pathname === "/models") {
-    if (url.searchParams.get("agent") !== "codex") {
+    if (url.searchParams.get("agent") === "agy") {
+      agyModels().then((models) => send(200, { models })).catch((e) => send(502, { message: e instanceof Error ? e.message : String(e) }));
+    } else if (url.searchParams.get("agent") !== "codex") {
       send(200, { models: [{ id: "sonnet", name: "Sonnet" }, { id: "opus", name: "Opus" }, { id: "haiku", name: "Haiku" }] });
     } else {
       const cwd = url.searchParams.get("cwd");

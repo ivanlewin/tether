@@ -14,6 +14,7 @@ import { Talk, getTalk, VOICES, DEFAULT_VOICE } from "./talk.ts";
 import { LiveError } from "./gptlive.ts";
 import { handleWeb } from "./web.ts";
 import { CODEX_SESSIONS, codexId } from "./codex-history.ts";
+import { AGY_DIR } from "./agy.ts";
 import { configureSelection, validateSelection } from "./selection.ts";
 import { loadQueues } from "./queue.ts";
 import { configureConversations } from "./conversation.ts";
@@ -31,7 +32,8 @@ const WRITE_HEADER = "x-tether";
 export function startWatcher(db: DatabaseSync, root = CLAUDE_PROJECTS, onChange?: (session_id: string) => void) {
   const pending = new Map<string, NodeJS.Timeout>();
   mkdirSync(root, { recursive: true });
-  const roots = [root, CODEX_SESSIONS].filter(existsSync);
+  mkdirSync(AGY_DIR, { recursive: true });
+  const roots = [root, CODEX_SESSIONS, AGY_DIR].filter(existsSync);
   const watchers = roots.map((watchRoot) => watch(watchRoot, { recursive: true }, (_event, rel) => {
     if (!rel || !rel.endsWith(".jsonl") || rel.includes("/subagents/")) return;
     const path = join(watchRoot, rel);
@@ -180,7 +182,7 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
           }),
         });
       }
-      if (url.pathname === "/health") return send(200, { ok: true, api_version: 3, capabilities: ["models", "conversations", "codex_titles", "codex_message_cleanup"] });
+      if (url.pathname === "/health") return send(200, { ok: true, api_version: 3, capabilities: ["models", "conversations", "antigravity", "codex_titles", "codex_message_cleanup"] });
       send(404, { error: "not_found" });
     } catch (e) {
       console.error(e);

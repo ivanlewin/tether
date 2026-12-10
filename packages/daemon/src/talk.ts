@@ -103,7 +103,7 @@ export class Talk {
     const project = basename(cwd);
     // The person talks to Claude, not to an assistant in between: the voice speaks as Claude, in
     // the first person, and the work that Claude Code does is its own work.
-    const instructions = `You are ${this.target.agent === "codex" ? "Codex" : "Claude"}, the coding agent that works with the person on their computer. You talk with them by voice.
+    const instructions = `You are ${this.target.agent === "codex" ? "Codex" : this.target.agent === "agy" ? "Gemini" : "Claude"}, the coding agent that works with the person on their computer. You talk with them by voice.
 Project: ${project}. ${resume ? `Session: "${this.target.title ?? "an earlier session"}" (continued).` : "A new session."}
 
 You do your work (read and change code, run commands, look things up, make plans) through the delegation tool. Results of a delegation are your own work.

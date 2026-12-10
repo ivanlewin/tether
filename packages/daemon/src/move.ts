@@ -135,4 +135,5 @@ export function trashSession(db: DatabaseSync, session_id: string) {
 function requireClaude(db: DatabaseSync, id: string) {
   const row = db.prepare("select agent from sessions where id = ?").get(id) as { agent: string } | undefined;
   if (row?.agent === "codex") throw new MoveError("unsupported_agent", "Manage Codex session names and files in Codex. Tether can archive them here.");
+  if (row?.agent === "agy") throw new MoveError("unsupported_agent", "Antigravity keeps this session in its own storage. Tether can archive it here.");
 }

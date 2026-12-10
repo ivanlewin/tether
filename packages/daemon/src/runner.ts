@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { codexHolder } from "./codex-history.ts";
 import { CodexRun } from "./codex.ts";
+import { AgyRun } from "./agy.ts";
 import { rememberSelection, selectionOf, sessionLocation, type Agent, type Selection } from "./selection.ts";
 import { ClaudeRun, type Ask, type ClaudeEvent } from "./claude.ts";
 import { liveProcesses, type Live } from "./live.ts";
@@ -50,7 +51,7 @@ into text for you, and it speaks your replies to them in its own words. For thos
 const watchers = new Map<string, Set<Listener>>();
 
 class Run {
-  claude: ClaudeRun | CodexRun;
+  claude: ClaudeRun | CodexRun | AgyRun;
   selection: { agent: Agent; model?: string };
   cwd: string;
   id: string | null;
@@ -68,7 +69,7 @@ class Run {
     this.started = new Promise<string>((a, b) => ((ok = a), (fail = b)));
     void this.started.catch(() => {});
     if (resume) ok(resume);
-    const Backend = selection.agent === "codex" ? CodexRun : ClaudeRun;
+    const Backend = selection.agent === "codex" ? CodexRun : selection.agent === "agy" ? AgyRun : ClaudeRun;
     this.claude = new Backend({
       model: selection.model,
       cwd,
@@ -146,6 +147,8 @@ export function heldBy(session_id: string): Live | null {
     const location = sessionLocation(session_id);
     return location ? codexHolder(location.path, session_id, location.cwd) : null;
   }
+  // Antigravity's own CLI cannot be seen from here; Tether's runs are the ones it knows.
+  if (selectionOf(session_id).agent === "agy") return null;
   return liveProcesses().find((x) => x.session_id === session_id) ?? null;
 }
 
@@ -156,6 +159,7 @@ function otherHolder(session_id: string): Live | null {
     const location = sessionLocation(session_id);
     return location ? codexHolder(location.path, session_id, location.cwd, run.claude.pid) : null;
   }
+  if (run?.claude instanceof AgyRun) return null;
   return liveProcesses().find((x) => x.session_id === session_id && (x.entrypoint === "claude-vscode" || x.entrypoint === "cli")) ?? null;
 }
 

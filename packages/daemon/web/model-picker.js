@@ -1,6 +1,8 @@
 import { readApiResponse } from "/web/api.js";
 
-const names = { claude: "Claude Code", codex: "Codex" };
+const names = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
+const AGENTS = ["claude", "codex", "agy"];
+const TAB = { claude: "agentTabClaude", codex: "agentTabCodex", agy: "agentTabAgy" };
 const $ = (id) => document.getElementById(id);
 const make = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -55,7 +57,7 @@ export function createModelPicker(onSelect, cwd) {
     $("customModelToggle").hidden = false;
     $("customModelToggle").setAttribute("aria-expanded", "false");
     note.replaceChildren();
-    list.setAttribute("aria-labelledby", browsing === "claude" ? "agentTabClaude" : "agentTabCodex");
+    list.setAttribute("aria-labelledby", TAB[browsing]);
     for (const tab of menu.querySelectorAll("[data-agent]")) {
       tab.setAttribute("aria-selected", String(tab.dataset.agent === browsing));
       tab.tabIndex = tab.dataset.agent === browsing ? 0 : -1;
@@ -94,7 +96,7 @@ export function createModelPicker(onSelect, cwd) {
   menu.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(true); }
     if (["ArrowLeft", "ArrowRight"].includes(e.key) && e.target.matches("[data-agent]")) {
-      e.preventDefault(); browsing = browsing === "claude" ? "codex" : "claude";
+      e.preventDefault(); browsing = AGENTS[(AGENTS.indexOf(browsing) + (e.key === "ArrowRight" ? 1 : AGENTS.length - 1)) % AGENTS.length];
       menu.querySelector(`[data-agent="${browsing}"]`).focus(); load();
     }
     if (["ArrowDown", "ArrowUp"].includes(e.key) && !e.target.matches("input")) {

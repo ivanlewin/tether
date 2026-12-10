@@ -49,6 +49,10 @@ Install and sign in to each CLI you want to use. Claude runs through the Claude 
 Codex runs through [`codex app-server`](https://learn.chatgpt.com/docs/app-server), using its own
 login and configuration. Coding tasks use those accounts; the OpenAI key below is for voice.
 
+Antigravity (Google's `agy` CLI, Gemini 4 models) is the third agent: install it with Google's
+script, run `agy` once to sign in, and pick it in the composer's picker. The models are those of
+your plan.
+
 To continue with the other agent (for example after a plan limit), choose it in the composer's
 picker and send. The conversation stays one conversation: the first time, Tether starts the other
 agent's native session in the same folder with the conversation so far as context (up to 60,000

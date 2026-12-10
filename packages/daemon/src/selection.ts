@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-export type Agent = "claude" | "codex";
+export type Agent = "claude" | "codex" | "agy";
 export type Selection = { agent?: Agent; model?: string };
 let db: DatabaseSync;
 export function configureSelection(database: DatabaseSync) {
@@ -18,7 +18,7 @@ export function rememberSelection(id: string, selection: { agent: Agent; model?:
   db?.prepare("insert into session_models values (?, ?, ?) on conflict(session_id) do update set agent=excluded.agent, model=excluded.model").run(id, selection.agent, selection.model ?? null);
 }
 export function validateSelection(value: { agent?: unknown; model?: unknown }): Selection {
-  if (value.agent !== undefined && value.agent !== "claude" && value.agent !== "codex") throw new Error("Choose Claude Code or Codex.");
+  if (value.agent !== undefined && value.agent !== "claude" && value.agent !== "codex" && value.agent !== "agy") throw new Error("Choose Claude Code, Codex or Antigravity.");
   if (value.model !== undefined && (typeof value.model !== "string" || value.model.length > 200 || /[\r\n\0]/.test(value.model))) throw new Error("The model must be a model name.");
   return { ...(value.agent ? { agent: value.agent as Agent } : {}), ...(value.model !== undefined ? { model: value.model as string } : {}) };
 }

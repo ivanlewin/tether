@@ -425,7 +425,8 @@ let queue = null; // the messages that wait their turn (the daemon's queue.ts): 
 let startedIn = null; // the folder of a session that this page started (the index may not know it yet)
 
 const agentPick = $("agentPick"), modelPick = $("modelPick");
-const agentName = () => agentPick.value === "codex" ? "Codex" : "Claude Code";
+const AGENT_NAMES = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
+const agentName = () => AGENT_NAMES[agentPick.value] ?? "Claude Code";
 const selection = () => ({ agent: agentPick.value, model: modelPick.value.trim() });
 const changingAgent = () => !!sess && agentPick.value !== sess.agent;
 const modelPicker = createModelPicker((selected) => {
@@ -639,7 +640,7 @@ function build(it) {
     }
     case "switch":
       // Another agent took over the conversation here.
-      return el("div", "switch", `Continued with ${it.agent === "codex" ? "Codex" : "Claude Code"}`);
+      return el("div", "switch", `Continued with ${AGENT_NAMES[it.agent] ?? "Claude Code"}`);
     case "command": {
       // "/name args": the person's message, with the command in front (line breaks kept).
       const d = userMessage(it.args || " ", [], [], false);

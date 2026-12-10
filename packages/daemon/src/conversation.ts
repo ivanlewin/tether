@@ -131,7 +131,7 @@ function history(items: ConvItem[]): string[] {
   });
 }
 
-const name = (a: Agent) => (a === "codex" ? "Codex" : "Claude Code");
+const name = (a: Agent) => (a === "codex" ? "Codex" : a === "agy" ? "Antigravity" : "Claude Code");
 
 function block(lines: string[], since: boolean, from: Agent | null): string {
   if (!lines.length) return "";
