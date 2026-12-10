@@ -8,6 +8,10 @@
 // does not change. Every edit goes through `beforeinput`: the text changes, then the box is built
 // again from it, with the cursor put back. It has its own undo (Cmd Z, Cmd Shift Z).
 
+export function tidyPaste(text) {
+  return text.replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").replace(/^\s*\n/, "").replace(/\n\s*$/, "");
+}
+
 export function richText(textarea) {
   const ed = document.createElement("div");
   ed.id = textarea.id;
@@ -226,7 +230,10 @@ export function richText(textarea) {
     if (t === "historyRedo") return history(redo, undo);
     if (t === "insertParagraph" || t === "insertLineBreak") return change(s0, s1, "\n", "other");
     if (t.startsWith("insert")) {
-      const data = e.data ?? e.dataTransfer?.getData("text/plain") ?? "";
+      let data = e.data ?? e.dataTransfer?.getData("text/plain") ?? "";
+      // Text copied from a web page brings a line break per block: no empty lines at the ends,
+      // and at most one empty line in a row.
+      if (t === "insertFromPaste" || t === "insertFromDrop") data = tidyPaste(data);
       return change(tr ? a : s0, tr ? b : s1, data.replace(/\r\n?/g, "\n"), t === "insertText" ? "type" : "other");
     }
     if (t.startsWith("delete")) {

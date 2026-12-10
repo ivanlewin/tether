@@ -2,7 +2,7 @@
 import { createModelPicker } from "/web/model-picker.js";
 import { readApiResponse } from "/web/api.js";
 import { markdown, codeBlock } from "/web/md.js";
-import { richText } from "/web/editor.js";
+import { richText, tidyPaste } from "/web/editor.js";
 import { startVoice, stopVoice, voiceOn, voiceSession, toggleMute, chosenVoice, chooseVoice } from "/web/voice.js";
 
 const $ = (id) => document.getElementById(id);
@@ -1095,6 +1095,20 @@ function focusComposer() {
 }
 if (EMBED === "vscode") addEventListener("message", (e) => { if (e.source === parent && e.data?.type === "focus") focusComposer(); });
 
+// Copy from the conversation: the same text, without the extra line breaks that each block adds.
+conv.addEventListener("copy", (e) => {
+  const sel = getSelection();
+  if (!sel || sel.isCollapsed || !e.clipboardData) return;
+  const plain = sel.toString();
+  const tidy = tidyPaste(plain);
+  if (tidy === plain) return;
+  const box = document.createElement("div");
+  for (let i = 0; i < sel.rangeCount; i++) box.appendChild(sel.getRangeAt(i).cloneContents());
+  e.clipboardData.setData("text/plain", tidy);
+  e.clipboardData.setData("text/html", box.innerHTML);
+  e.preventDefault();
+});
+
 // --- quote a selection -----------------------------------------------------------------------------
 // Select text in the conversation: an "Ask Claude" button shows above it (as in ChatGPT). A click
 // adds the text to the message box, each line after "> ", and puts the cursor after it.
@@ -1154,7 +1168,7 @@ quoteBtn.addEventListener("mousedown", (e) => e.preventDefault());
 quoteBtn.onclick = () => {
   const s = selectedInConv();
   if (!s) return;
-  const quote = s.text.split("\n").map((l) => (l.trim() ? "> " + l : ">")).join("\n");
+  const quote = tidyPaste(s.text).split("\n").map((l) => (l.trim() ? "> " + l : ">")).join("\n");
   const before = text.value.replace(/\s+$/, "");
   text.value = (before ? before + "\n\n" : "") + quote + "\n\n";
   getSelection().removeAllRanges();
