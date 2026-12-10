@@ -12,6 +12,7 @@ process.env.TETHER_CLAUDE_HOME = join(root, "claude");
 process.env.TETHER_CODEX_HOME = join(root, "codex");
 process.env.TETHER_AGY_BIN = fileURLToPath(new URL("./fixtures/agy.mjs", import.meta.url));
 process.env.TETHER_AGY_TRACE = root;
+process.env.TETHER_AGY_HOME = join(root, "gemini");
 const { openDb } = await import("../src/db.ts");
 const { indexAll } = await import("../src/indexer.ts");
 const { transcript } = await import("../src/transcript.ts");
@@ -50,6 +51,8 @@ test("Antigravity as a third agent", async (t) => {
       const calls = trace();
       assert.ok(calls.some((c) => c.method === "session/new" && /Tether/.test(c.params._meta?.antigravity?.systemPrompt?.append ?? "")));
       assert.ok(calls.some((c) => c.method === "session/set_model" && c.params.modelId === "gemini-4-hydrogen-low"));
+      // Auto mode, as the agy CLI starts (no agentMode setting in the test home).
+      assert.ok(calls.some((c) => c.method === "session/set_mode" && c.params.modeId === "auto"));
       const prompt = calls.find((c) => c.method === "session/prompt").params.prompt[0].text;
       assert.match(prompt, /^<tether-context from="claude">/);
       assert.match(prompt, /Please continue$/);

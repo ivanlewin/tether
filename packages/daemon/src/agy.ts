@@ -23,6 +23,17 @@ export function agyFiles(): string[] {
 
 export const isAgyPath = (path: string) => dirname(path) === AGY_DIR;
 
+// The mode a session starts in, as the agy CLI does it: its "agentMode" setting, else Auto (an empty
+// setting means Default). A session that an app starts over ACP begins in Default otherwise.
+function startMode(): string {
+  const file = join(process.env.TETHER_AGY_HOME ?? join(homedir(), ".gemini"), "antigravity-cli", "settings.json");
+  try {
+    const mode = JSON.parse(readFileSync(file, "utf8")).agentMode;
+    if (typeof mode === "string") return mode || "default";
+  } catch {}
+  return "auto";
+}
+
 // The commands and skills that Antigravity reported, per folder (it reports them in a session only):
 // the "/" menu uses them when no Antigravity session runs.
 const commandsSeen = new Map<string, { name: string; description: string; argumentHint: string }[]>();
@@ -195,6 +206,16 @@ export class AgyRun {
     this.session_id = r.sessionId;
     this.log = new AgyLog(r.sessionId, this.opts.cwd);
     if (this.opts.model) await this.request("session/set_model", { sessionId: r.sessionId, modelId: this.opts.model });
+    const mode = startMode();
+    const modes: string[] = (r.modes?.availableModes ?? []).map((m: any) => m.id);
+    if (r.modes?.currentModeId !== mode && (!modes.length || modes.includes(mode))) {
+      try {
+        await this.request("session/set_mode", { sessionId: r.sessionId, modeId: mode });
+        r.modes = { ...r.modes, currentModeId: mode };
+      } catch {
+        // An agent without this mode keeps its own.
+      }
+    }
     this.opts.onEvent({ type: "started", session_id: r.sessionId, model: this.opts.model ?? r.models?.currentModelId ?? "", permission_mode: r.modes?.currentModeId ?? "default" });
   }
 

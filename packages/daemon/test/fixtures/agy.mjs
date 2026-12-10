@@ -25,7 +25,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.method === 'session/new' || m.method === 'session/resume') {
     reply({ sessionId: id, models: { currentModelId: 'gemini-4-hydrogen-high' }, modes: { currentModeId: 'default' } });
     update({ sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'goal', description: 'Run until done.' }] });
-  } else if (m.method === 'session/set_model') reply({});
+  } else if (m.method === 'session/set_model' || m.method === 'session/set_mode') reply({});
   else if (m.method === 'session/prompt') {
     promptId = m.id;
     const text = m.params.prompt.filter((b) => b.type === 'text').map((b) => b.text).join('');
