@@ -16,6 +16,7 @@ import { handleWeb } from "./web.ts";
 import { CODEX_SESSIONS, codexId } from "./codex-history.ts";
 import { configureSelection, validateSelection } from "./selection.ts";
 import { loadQueues } from "./queue.ts";
+import { configureConversations } from "./conversation.ts";
 
 
 export const DEFAULT_PORT = 7433;
@@ -64,6 +65,7 @@ async function readJson(req: IncomingMessage): Promise<any> {
 
 export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
   configureSelection(db);
+  configureConversations(db);
   loadQueues();
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -178,7 +180,7 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
           }),
         });
       }
-      if (url.pathname === "/health") return send(200, { ok: true, api_version: 2, capabilities: ["models", "agent_handoff", "codex_titles", "codex_message_cleanup"] });
+      if (url.pathname === "/health") return send(200, { ok: true, api_version: 3, capabilities: ["models", "conversations", "codex_titles", "codex_message_cleanup"] });
       send(404, { error: "not_found" });
     } catch (e) {
       console.error(e);

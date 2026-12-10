@@ -471,7 +471,7 @@ body.answering .qcard.open-q { display: none; }
 .handoff-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 9px; margin: 6px 5px 6px 0; background: var(--sunk); border-radius: 9px; font-size: 12px; color: var(--muted); }
 .handoff-notice > span { flex: 1; min-width: 150px; }
 .handoff-notice button { padding: 4px 8px; border: 0; border-radius: 6px; background: none; font-size: 12px; cursor: pointer; }
-.handoff-notice #handoff { color: var(--fg); background: var(--card); box-shadow: 0 1px 2px #0000000c; }
+.handoff-notice #cancelHandoff { color: var(--fg); }
 .handoff-notice button:disabled { opacity: .5; cursor: default; }
 #status { white-space: normal; overflow-wrap: anywhere; overflow: visible; padding: 5px 6px 2px 0; }
 #status:empty { display: none; }
@@ -505,3 +505,7 @@ body.answering .qcard.open-q { display: none; }
 /* A Codex app card line (::browser-complete{title=…}) in a reply: quiet, like a step. */
 .md .directive { font-size: 13px; color: var(--muted); margin: 0 0 0.75em; padding-left: 14px; position: relative; }
 .md .directive::before { content: ""; position: absolute; left: 0; top: 0.55em; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+
+/* Where another agent took over the conversation: a thin line with its name. */
+.switch { display: flex; align-items: center; gap: 10px; margin: 14px 0 4px; font-size: 12px; color: var(--muted); }
+.switch::before, .switch::after { content: ""; flex: 1; height: 1px; background: var(--line); }

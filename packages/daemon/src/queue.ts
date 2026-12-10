@@ -6,7 +6,8 @@ import type { Selection } from "./selection.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { send, stateOf, interrupt, heldBy, RunError } from "./runner.ts";
+import { interrupt, RunError } from "./runner.ts";
+import { sendInConversation, conversationState, conversationHolder, workingPart } from "./conversation.ts";
 import { DEFAULT_DB_PATH } from "./db.ts";
 import type { Attachment } from "./attach.ts";
 
@@ -32,10 +33,11 @@ export function queueOf(session_id: string): QueueState {
 
 // Busy: the daemon's own run works or waits for an answer, or another Claude Code holds the session
 // and cannot hand it over now (VS Code at work or waiting, a terminal, another SDK app).
+// A queue belongs to a conversation (its root session): any of its agents at work counts.
 export function busy(session_id: string): boolean {
-  const s = stateOf(session_id);
+  const s = conversationState(session_id);
   if (s && (s.busy || s.asks.length)) return true;
-  const p = heldBy(session_id);
+  const p = conversationHolder(session_id);
   return !!p && !(p.entrypoint === "claude-vscode" && p.status === "idle");
 }
 
@@ -110,14 +112,14 @@ export async function act(session_id: string, op: string, a: { id?: string; text
     case "send_now": {
       need();
       // First in line, then stop the reply that runs now; the queue sends it when the turn ends.
-      const p = heldBy(session_id);
+      const p = conversationHolder(session_id);
       if (p && !(p.entrypoint === "claude-vscode" && p.status === "idle"))
         throw new QueueError(p.entrypoint === "claude-vscode" ? "Claude Code works on this session in VS Code. Tether cannot stop it there." : "This session is open in a terminal. Close it there first.");
       const [e] = q.entries.splice(i, 1);
       q.entries.unshift(e);
       resume(q);
       changed();
-      await interrupt(session_id);
+      await interrupt(workingPart(session_id) ?? session_id);
       return;
     }
     default:
@@ -165,7 +167,7 @@ function tick() {
     const e = q.entries.shift()!;
     q.sending = true;
     save();
-    send({ cwd: q.cwd, session_id: id, text: e.text, attachments: e.attachments, agent: e.agent, model: e.model })
+    sendInConversation({ cwd: q.cwd, session_id: id, text: e.text, attachments: e.attachments, agent: e.agent, model: e.model })
       .then(() => {
         q.error = null;
       })

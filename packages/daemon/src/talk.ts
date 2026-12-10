@@ -14,7 +14,8 @@ import { basename } from "node:path";
 import { existsSync } from "node:fs";
 import type { Ask, ClaudeEvent } from "./claude.ts";
 import { createWebrtcSession, Sideband, clip, type LiveEvent } from "./gptlive.ts";
-import { send, subscribe, stateOf, interrupt, answer, heldBy } from "./runner.ts";
+import { subscribe, interrupt, answer } from "./runner.ts";
+import { rootOf, partFor, conversationSelection, conversationState, conversationHolder, workingPart, sendInConversation } from "./conversation.ts";
 import { VOICE_MARK } from "./transcript.ts";
 import { enqueue } from "./queue.ts";
 import { selectionOf, type Selection } from "./selection.ts";
@@ -76,10 +77,10 @@ export class Talk {
 
   constructor(target: TalkTarget) {
     if (!existsSync(target.cwd)) throw new Error(`${target.cwd} does not exist.`);
-    const previous = selectionOf(target.session_id);
-    if (target.session_id && target.agent && target.agent !== previous.agent) throw new Error("Use Continue with to switch agents before starting voice.");
+    // The conversation (its root session); the picker's agent gets the work (conversation.ts).
+    const previous = target.session_id ? conversationSelection(target.session_id) : selectionOf(undefined);
     this.target = { ...target, agent: target.agent ?? previous.agent, model: target.model === undefined ? previous.model : target.model };
-    this.session_id = target.session_id ?? null;
+    this.session_id = target.session_id ? rootOf(target.session_id) : null;
     this.sideband = new Sideband(
       (e) => this.onLive(e),
       (why) => this.end(`The voice connection closed: ${why}`),
@@ -94,7 +95,7 @@ export class Talk {
     if (resume) {
       // A session that is idle in VS Code moves here at the first request (the handoff); one that
       // is at work there, or open in a terminal, cannot.
-      const p = heldBy(resume);
+      const p = conversationHolder(resume);
       if (p && !(p.entrypoint === "claude-vscode" && p.status === "idle")) {
         throw new Error(p.entrypoint === "claude-vscode" ? "Claude Code works on this session in VS Code. Start the voice when it finishes." : "This session is open in a terminal. Close it there first.");
       }
@@ -151,7 +152,7 @@ You may answer small talk and questions about this conversation directly. Keep e
         throw e;
       }
     }
-    if (resume) this.watch(resume);
+    if (resume) this.watch(partFor(resume, this.target.agent ?? "claude") ?? resume);
     this.log(`started in ${cwd} (voice ${voice}, ${sdp ? "WebRTC" : "Mac audio"})`);
     this.emit({ type: "started", cwd, project, session_id: resume, live_model: LIVE_MODEL });
     return { talk_id: this.id, live_id: this.live_id!, sdp: answer };
@@ -206,12 +207,12 @@ You may answer small talk and questions about this conversation directly. Keep e
     this.log(`heard: ${clip(text, 200)}`);
 
     const id = this.session_id;
-    const state = id ? stateOf(id) : null;
+    const state = id ? conversationState(id) : null;
     const ask = state?.asks[0];
-    if (id && ask) return this.answerByVoice(id, ask, text, delegation_id);
+    if (id && ask) return this.answerByVoice(workingPart(id, ask.id) ?? id, ask, text, delegation_id);
     if (id && state?.busy && STOP.test(text)) {
       this.stopping = true;
-      await interrupt(id);
+      await interrupt(workingPart(id) ?? id);
       this.sideband.commentary("You stopped what you were doing.", delegation_id);
       return;
     }
@@ -219,10 +220,11 @@ You may answer small talk and questions about this conversation directly. Keep e
     try {
       const selected = { agent: this.target.agent, model: this.target.model };
       if (id && queued) enqueue(id, this.target.cwd, VOICE_MARK + text, [], selected);
-      const sid = id && queued ? id : await send({ cwd: this.target.cwd, session_id: id ?? undefined, text: VOICE_MARK + text, ...selected });
+      const sid = id && queued ? id : await sendInConversation({ cwd: this.target.cwd, session_id: id ?? undefined, text: VOICE_MARK + text, ...selected });
+      // Follow the session that got the work (another agent of the conversation has its own).
+      if (!queued) this.watch(sid);
       if (!id) {
         this.session_id = sid;
-        this.watch(sid);
         this.emit({ type: "session", session_id: sid });
       }
     } catch (e) {

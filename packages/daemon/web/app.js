@@ -425,7 +425,6 @@ let queue = null; // the messages that wait their turn (the daemon's queue.ts): 
 let startedIn = null; // the folder of a session that this page started (the index may not know it yet)
 
 const agentPick = $("agentPick"), modelPick = $("modelPick");
-let switching = false;
 const agentName = () => agentPick.value === "codex" ? "Codex" : "Claude Code";
 const selection = () => ({ agent: agentPick.value, model: modelPick.value.trim() });
 const changingAgent = () => !!sess && agentPick.value !== sess.agent;
@@ -439,20 +438,9 @@ function selectAgent(agent, model = "") {
   modelPick.value = model;
   modelPicker.setSelection(agentPick.value, model);
 }
+// The picker chooses who gets the next message, in this same conversation (the daemon's
+// conversation.ts): another agent gets the conversation so far, or what happened since its last turn.
 $("cancelHandoff").onclick = () => { selectAgent(sess?.agent || "claude", sess?.model || ""); setStatus(""); compose(); };
-$("handoff").onclick = async () => {
-  if (!current || switching) return;
-  switching = true; compose();
-  setStatus(`Continuing with ${agentName()}…`);
-  try {
-    const source = current;
-    const r = await post(`/sessions/${source}/handoff`, selection());
-    const j = await readApiResponse(r, "Could not switch agents");
-    if (current === source) open(j.session_id, true);
-    loadGroups();
-  } catch (e) { setStatus(e.message, true); }
-  finally { switching = false; compose(); }
-};
 
 function open(id, push, replace) {
   if (push) history[replace ? "replaceState" : "pushState"](null, "", `/?session=${id}`);
@@ -645,9 +633,13 @@ function build(it) {
   switch (it.kind) {
     case "user": {
       const uuid = it.id.split(":")[0];
-      const pics = Array.from({ length: it.images || 0 }, (_, n) => `/sessions/${current}/image/${uuid}/${n}`);
+      // A conversation has a session per agent: the picture is in the item's own session.
+      const pics = Array.from({ length: it.images || 0 }, (_, n) => `/sessions/${it.sid || current}/image/${uuid}/${n}`);
       return userMessage(it.text, pics, (it.files || []).map((p) => ({ name: p.split("/").pop(), title: p })), it.voice);
     }
+    case "switch":
+      // Another agent took over the conversation here.
+      return el("div", "switch", `Continued with ${it.agent === "codex" ? "Codex" : "Claude Code"}`);
     case "command": {
       // "/name args": the person's message, with the command in front (line breaks kept).
       const d = userMessage(it.args || " ", [], [], false);
@@ -1035,23 +1027,19 @@ function compose() {
   text.disabled = false;
   const busy = !!run?.busy;
   const change = changingAgent();
-  text.disabled = switching || (!newCwd && !sess);
-  modelPicker.setDisabled(switching || voiceOn());
+  text.disabled = !newCwd && !sess;
+  modelPicker.setDisabled(voiceOn());
   $("handoffNotice").hidden = !change;
-  $("handoffText").textContent = `Continue this conversation in ${agentName()}`;
-  $("handoff").textContent = switching ? "Starting…" : "Continue";
-  $("cancelHandoff").disabled = switching;
-  $("handoff").disabled = switching || busy || !!run?.asks?.length || (!!act && act.status !== "idle") || !!queue?.entries.length || !!queue?.sending || voiceOn();
-  $("handoff").title = "Starts a new session with the recent conversation and the same working folder";
+  $("handoffText").textContent = `Your next message goes to ${agentName()}, in this conversation.`;
   text.placeholder = `Message ${agentName()}`;
   sendOrStop();
   const talk = $("talk");
   talk.setAttribute("aria-pressed", String(voiceOn()));
-  talk.disabled = !voiceOn() && (switching || change || !!held || !(newCwd || sess?.cwd || startedIn));
+  talk.disabled = !voiceOn() && (!!held || !(newCwd || sess?.cwd || startedIn));
   talk.title = voiceOn() ? "End the voice" : "Talk (voice mode)";
   if (!held && !$("status").classList.contains("error")) setStatus(run?.asks?.length ? `${agentName()} waits for your answer.` : "");
   updateWorking();
-  if (run?.error && !switching && !change && !$("status").classList.contains("error")) setStatus(run.error, true);
+  if (run?.error && !change && !$("status").classList.contains("error")) setStatus(run.error, true);
   renderAsks(run?.asks || []);
 }
 

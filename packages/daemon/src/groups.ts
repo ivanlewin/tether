@@ -34,9 +34,10 @@ export type Group = {
 // matches, groups by their best hit. Archived sessions are listed apart, in the same order.
 export function groups(db: DatabaseSync, q?: string): { groups: Group[]; archived: Item[] } {
   syncCodexTitles(db);
-  const list: (SessionSummary | SearchResult)[] = q?.trim()
+  const found: (SessionSummary | SearchResult)[] = q?.trim()
     ? search(db, q, { limit: 500 })
     : (db.prepare(`select ${SESSION_COLUMNS} from sessions s where s.message_count > 0 order by s.updated_at desc`).all() as SessionSummary[]);
+  const list = oneRowPerConversation(db, found, !!q?.trim());
   const archivedSet = archivedIds(db);
   const exists = memo((p: string) => existsSync(p));
   const byRepo = new Map<string, Group>();
@@ -107,4 +108,44 @@ function nameGroups(gs: Group[]) {
     else if (counts.get(base(g.repo_root))! > 1) g.name = g.repo_root.split("/").slice(-2).join("/");
     else g.name = base(g.repo_root);
   }
+}
+
+// A conversation that changed agent is a chain of native sessions (conversation.ts): it shows as one
+// row, its first session, with the time of its newest one. A search hit in a later session shows
+// that first session too.
+function oneRowPerConversation(db: DatabaseSync, list: (SessionSummary | SearchResult)[], searching: boolean): (SessionSummary | SearchResult)[] {
+  let links: { session_id: string; source_id: string }[] = [];
+  try {
+    links = db.prepare("select session_id, source_id from handoffs").all() as typeof links;
+  } catch {
+    return list;
+  }
+  if (!links.length) return list;
+  const source = new Map(links.map((l) => [l.session_id, l.source_id]));
+  const rootOf = (id: string) => {
+    const seen = new Set<string>();
+    while (source.has(id) && !seen.has(id)) {
+      seen.add(id);
+      id = source.get(id)!;
+    }
+    return id;
+  };
+  const newest = new Map<string, string>();
+  for (const s of list) {
+    const r = rootOf(s.id);
+    if ((s.updated_at ?? "") > (newest.get(r) ?? "")) newest.set(r, s.updated_at ?? "");
+  }
+  const out: (SessionSummary | SearchResult)[] = [];
+  const shown = new Set<string>();
+  const one = db.prepare(`select ${SESSION_COLUMNS} from sessions s where s.id = ?`);
+  for (const s of list) {
+    const r = rootOf(s.id);
+    if (shown.has(r)) continue;
+    shown.add(r);
+    const row = r === s.id ? s : searching ? { ...(one.get(r) as SessionSummary | undefined), ...("hits" in s ? { hits: s.hits, hit_count: s.hit_count } : {}) } : (one.get(r) as SessionSummary | undefined);
+    if (!row || !("id" in row) || !row.id) continue;
+    out.push({ ...row, updated_at: newest.get(r) ?? row.updated_at } as SessionSummary);
+  }
+  if (!searching) out.sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""));
+  return out;
 }

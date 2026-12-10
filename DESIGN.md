@@ -8,7 +8,7 @@ control sessions remotely, and talk to them by voice.
 | Topic             | Decision                                                                                   |
 | ----------------- | ------------------------------------------------------------------------------------------ |
 | Session ownership | Daemon owns remote sessions (Claude Agent SDK) + a "take it with me" resume handoff, with a lock |
-| Agents in v1      | Claude Code + Codex, selectable models and explicit context handoffs.                                                             |
+| Agents in v1      | Claude Code + Codex, selectable models; one conversation can change agent with the picker (conversation.ts).                      |
 | Build order       | 1. daemon + search → 3. voice on the Mac (talks to Claude Code) → 2. iOS remote control → voice in the iOS app |
 | Network (phase 2) | Tailscale (private, no server)                                                             |
 | Voice (phase 3)   | Like ChatGPT voice, but the agent is Claude Code: GPT-Live (client delegation) is only the voice; every task goes to Claude Code. A web page on the Mac first, later the iOS app |
@@ -728,14 +728,28 @@ Native Codex rollout files are indexed and translated for the conversation view 
 owns a separate metadata database. Open rollout files provide best-effort detection of other
 Codex owners; it is not a distributed ownership lock.
 
-`POST /sessions/:id/handoff {agent, model?}` explicitly starts a new session in the other agent
-with the same cwd and up to 60,000 characters of conversation context. The opening request is
-retained when older context is truncated. The source remains intact; the durable `handoffs`
-table records the relationship. Busy sessions, permission requests, external owners that are not idle, and queued
-messages prevent a handoff. An idle Claude Code panel may remain open: a cross-agent handoff
-reads its conversation and starts a distinct native session. This requires no successful response from the exhausted provider.
-There is no automatic provider fallback. Native resume IDs, reasoning state and approvals stay
-with their original agent. Text and voice use the same selection and queue.
+**Superseded (2026-12-09): one conversation, several agents.** The person found it cumbersome
+that a change of agent cloned the conversation into a new one. Now `conversation.ts` treats a
+chain of native sessions as one conversation: the root session and the sessions that continued it
+with another agent (the `handoffs` table, session_id → source_id). `POST /sessions/:id/handoff` is
+gone.
+
+- The picker only chooses who gets the next message. `POST /run` with the conversation and an
+  agent: an agent with no session in the chain yet starts one, with the conversation so far as
+  context; an agent that has one continues its own session (its memory and prompt cache), with
+  only what happened since its last turn. The context goes in a `<tether-context>` block in front
+  of the person's message; older chains used a plain first message, which is also recognized.
+- The joined view (`/transcript`, `/live`) merges the items of all sessions in time order, hides
+  the context blocks, and puts a "Continued with …" line where the agent changes. Codex item ids
+  get the session in them, so they stay unique. The summary's agent and model are those of the
+  agent that spoke last.
+- Queue, busy state, Stop, answers, the voice, and the VS Code or terminal holder work on the
+  conversation: a message to another agent waits while one agent works, so two agents never run
+  at the same time in one conversation (older chains may show turns of both at the same time).
+- The session list shows a conversation as one row: its root session, with the time of its newest
+  session. A search hit in a later session shows the root.
+- There is no automatic fallback to the other agent. Native resume IDs, hidden reasoning and
+  approvals stay with their own agent.
 
 Verification: temporary histories and a fake app-server exercise selection validation, catalog
 lookup, Claude-to-Codex context transfer, permission denial, interrupt, queued model changes,

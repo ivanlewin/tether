@@ -16,7 +16,7 @@ const { transcript } = await import("../src/transcript.ts");
 const { startServer } = await import("../src/server.ts");
 const { send, stateOf, getRun, answer, interrupt } = await import("../src/runner.ts");
 const { selectionOf } = await import("../src/selection.ts");
-const { handoff } = await import("../src/handoff.ts");
+const { rootOf, membersOf } = await import("../src/conversation.ts");
 const { search } = await import("../src/search.ts");
 const { enqueue, queueOf } = await import("../src/queue.ts");
 const { renameSession, moveSession, trashSession } = await import("../src/move.ts");
@@ -58,27 +58,59 @@ test('agent selection, native history, handoff, permissions, interruption and qu
       const r = await call('/models?agent=codex');
       assert.deepEqual((await r.json()).models, [{ id: 'test-model', name: 'Test model' }]);
     });
-    await t.test('Claude to Codex handoff carries context and keeps source', async () => {
-      const liveDir = join(process.env.TETHER_CLAUDE_HOME!, 'sessions');
-      mkdirSync(liveDir, { recursive: true });
-      const holder = join(liveDir, `${process.pid}.json`);
-      writeFileSync(holder, JSON.stringify({ pid: process.pid, sessionId: claude, cwd: root, status: 'idle', entrypoint: 'claude-vscode' }));
-      const r = await call(`/sessions/${claude}/handoff`, { agent: 'codex', model: 'test-model' });
+    await t.test('switching to Codex continues the same conversation with its history', async () => {
+      const r = await call('/run', { cwd: root, session_id: claude, text: 'Please continue', agent: 'codex', model: 'test-model' });
       assert.equal(r.status, 200, await r.clone().text());
-      assert.equal((await r.json()).session_id, codex);
-      rmSync(holder);
+      const j = await r.json();
+      assert.equal(j.session_id, claude);
+      assert.equal(j.target, codex);
       await until(() => !stateOf(codex)?.busy);
       indexAll(db);
       const row = db.prepare('select * from sessions where id=?').get(codex) as any;
       assert.equal(row.agent, 'codex'); assert.equal(row.cwd, root);
-      assert.match(transcript(row.path).find((i) => i.kind === 'user')!.text, /Fix the checkout issue/);
-      assert.equal(transcript(row.path).filter((i) => i.kind === 'assistant').length, 1);
-      assert.equal(search(db, 'continued')[0].id, codex);
-      assert.equal((db.prepare('select count(*) as n from sessions').get() as any).n, 2);
+      // Codex got the conversation so far, in a context block, and then the person's message.
+      const first = transcript(row.path).find((i) => i.kind === 'user')!.text;
+      assert.match(first, /^<tether-context from="claude">/);
+      assert.match(first, /Person: Fix the checkout issue/);
+      assert.match(first, /Please continue$/);
       assert.equal((db.prepare('select source_id from handoffs where session_id=?').get(codex) as any).source_id, claude);
+      assert.equal(rootOf(codex), claude);
+      assert.deepEqual(membersOf(claude), [claude, codex]);
       assert.equal(selectionOf(codex).model, 'test-model');
+      // One conversation on screen: a switch line, and the person's words without the context.
+      const view = await (await call(`/sessions/${codex}/transcript`)).json();
+      assert.equal(view.session.id, claude);
+      assert.equal(view.session.agent, 'codex');
+      assert.deepEqual(view.items.filter((i: any) => i.kind === 'user').map((i: any) => i.text), ['Fix the checkout issue', 'Please continue']);
+      assert.equal(view.items.filter((i: any) => i.kind === 'switch').length, 1);
+      assert.ok(!JSON.stringify(view.items).includes('tether-context'));
+      // One row in the session list.
+      const list = await (await call('/groups')).json();
+      const rows = list.groups.flatMap((g: any) => g.subgroups.flatMap((sg: any) => sg.sessions.map((x: any) => x.id)));
+      assert.deepEqual(rows, [claude]);
+      assert.equal(search(db, 'continued')[0].id, codex);
       // Re-indexing does not duplicate messages or remove either provider.
       indexAll(db); assert.equal((db.prepare('select count(*) as n from sessions').get() as any).n, 2);
+    });
+    await t.test('back to an agent: only what happened since its last turn', async () => {
+      // Claude works on the conversation after Codex (its own session file grows).
+      const file = join(sourceDir, `${claude}.jsonl`);
+      const later = (s: number) => new Date(Date.now() + s * 1000).toISOString();
+      appendFileSync(file, JSON.stringify({ type: 'user', uuid: 'u2', parentUuid: claude, timestamp: later(1), cwd: root, message: { content: 'Rename the button' } }) + '\n');
+      appendFileSync(file, JSON.stringify({ type: 'assistant', uuid: 'a2', parentUuid: 'u2', timestamp: later(2), cwd: root, message: { content: [{ type: 'text', text: 'I renamed the button.' }] } }) + '\n');
+      await new Promise((r) => setTimeout(r, 2100));
+      const turns = () => readFileSync(join(process.env.TETHER_CODEX_HOME!, 'rpc.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((c) => c.method === 'turn/start').map((c) => c.params.input.map((b: any) => b.text).join(''));
+      let r = await call('/run', { cwd: root, session_id: claude, text: 'Check it', agent: 'codex' });
+      assert.equal(r.status, 200, await r.clone().text());
+      await until(() => turns().at(-1)!.endsWith('Check it') && !stateOf(codex)?.busy);
+      const delta = turns().at(-1)!;
+      assert.match(delta, /since your last turn/);
+      assert.match(delta, /Claude Code: I renamed the button\./);
+      assert.doesNotMatch(delta, /Fix the checkout issue/);
+      // Nobody else spoke since: the message goes alone.
+      r = await call('/run', { cwd: root, session_id: claude, text: 'And now?', agent: 'codex' });
+      assert.equal(r.status, 200);
+      await until(() => turns().at(-1) === 'And now?' && !stateOf(codex)?.busy);
     });
     await t.test('permission requests wait for an explicit answer', async () => {
       await send({ cwd: root, session_id: codex, text: 'ask permission' });
@@ -89,11 +121,17 @@ test('agent selection, native history, handoff, permissions, interruption and qu
       const trace = readFileSync(join(process.env.TETHER_CODEX_HOME!, 'rpc.jsonl'), 'utf8');
       assert.match(trace, /"decision":"decline"/);
     });
-    await t.test('busy sessions cannot switch providers; Stop interrupts Codex', async () => {
+    await t.test('a message to another agent waits while one agent works; Stop interrupts Codex', async () => {
       await send({ cwd: root, session_id: codex, text: 'wait' });
       await new Promise((r) => setTimeout(r, 30));
-      await assert.rejects(handoff(db, codex, 'claude'), /Stop the current task/);
-      await interrupt(codex);
+      const r = await call('/run', { cwd: root, session_id: codex, text: 'next, with Claude', agent: 'claude' });
+      const j = await r.json();
+      assert.equal(j.session_id, claude);
+      assert.ok(j.queued);
+      // Remove it before Codex finishes: the test must not start a real Claude Code.
+      await call(`/sessions/${claude}/queue`, { op: 'remove', id: j.queued.id });
+      assert.equal(queueOf(claude).entries.length, 0);
+      await call(`/sessions/${codex}/interrupt`, {});
       await until(() => !stateOf(codex)?.busy);
     });
     await t.test('queued model choice survives delivery and native resume', async () => {
@@ -124,7 +162,7 @@ test('agent selection, native history, handoff, permissions, interruption and qu
       assert.equal(start.params.approvalPolicy, undefined);
     });
     await t.test('provider mismatches and Claude file operations on Codex fail safely', async () => {
-      await assert.rejects(send({ cwd: root, session_id: codex, text: 'continue', agent: 'claude' }), /Continue with/);
+      await assert.rejects(send({ cwd: root, session_id: codex, text: 'continue', agent: 'claude' }), /belongs to another agent/);
       assert.throws(() => renameSession(db, codex, 'Oops'), /Manage Codex/);
       await assert.rejects(moveSession(db, codex, root), /Manage Codex/);
       assert.throws(() => trashSession(db, codex), /Manage Codex/);

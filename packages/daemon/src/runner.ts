@@ -194,7 +194,8 @@ export async function send(opts: { cwd: string; session_id?: string; text: strin
   if (!opts.text.trim() && !opts.attachments?.length) throw new RunError("bad_request", "The message is empty.");
   const previous = selectionOf(opts.session_id);
   const selection = { agent: opts.agent ?? previous.agent, model: opts.model === undefined ? previous.model : opts.model || undefined };
-  if (opts.session_id && selection.agent !== previous.agent) throw new RunError("bad_request", "Use Continue with to switch agents and carry context into a new session.");
+  // A native session keeps its agent; a conversation switches agent by its own sessions (conversation.ts).
+  if (opts.session_id && selection.agent !== previous.agent) throw new RunError("bad_request", "This session belongs to another agent. Send through the conversation to switch agents.");
   const text = content(opts.text, opts.attachments ?? []);
   if (!existsSync(opts.cwd)) throw new RunError("no_folder", `${opts.cwd} does not exist.`);
   if (opts.session_id) {

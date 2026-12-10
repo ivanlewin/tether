@@ -17,7 +17,7 @@ import { imageOf } from "./transcript.ts";
 import { codexFiles, codexId } from "./codex-history.ts";
 import { syncCodexTitles } from "./codex-titles.ts";
 import { selectionOf, validateSelection } from "./selection.ts";
-import { handoff } from "./handoff.ts";
+import { rootOf, partsOf, conversationItems, conversationSelection, conversationState, sendInConversation, workingPart } from "./conversation.ts";
 import { CodexRpc } from "./codex-rpc.ts";
 import { commands, files, paths } from "./complete.ts";
 
@@ -80,7 +80,7 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
     res.end(JSON.stringify(body));
   };
   if (req.method === "POST") {
-    const action = url.pathname.match(/^\/sessions\/([0-9a-f-]{36})\/(interrupt|answer|queue|handoff)$/);
+    const action = url.pathname.match(/^\/sessions\/([0-9a-f-]{36})\/(interrupt|answer|queue)$/);
     if (url.pathname !== "/run" && url.pathname !== "/attachments" && !action) return false;
     // The same rule as every other write: a header that a cross-site page cannot send.
     if (req.headers["x-tether"] !== "1") {
@@ -208,12 +208,15 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
     send(404, { error: "not_found" });
     return true;
   }
+  // A session that continued another one with a different agent opens as that conversation.
+  const root = rootOf(s.id);
+  const rs = root === s.id ? s : session(db, root) ?? s;
   if (m[2] === "transcript") {
     const limit = Number(url.searchParams.get("limit")) || PAGE;
-    send(200, { session: { ...s, ...selectionOf(s.id) }, activity: activity(s.id), ...page(transcript(s.path), url.searchParams.get("before"), limit) });
+    send(200, { session: { ...rs, ...conversationSelection(rs.id) }, activity: conversationActivity(rs.id), ...page(conversationItems(rs.id) as Item[], url.searchParams.get("before"), limit) });
     return true;
   }
-  live(db, s, req, res);
+  live(db, rs, req, res);
   return true;
 }
 
@@ -230,29 +233,27 @@ async function post(db: DatabaseSync, req: IncomingMessage, action: RegExpMatchA
   try { selection = validateSelection(body); } catch (e) { throw new RunError("bad_request", (e as Error).message); }
   if (!action) {
     if (typeof body.cwd !== "string" || typeof body.text !== "string") throw new RunError("bad_request", "cwd and text are required.");
-    const sid = typeof body.session_id === "string" ? body.session_id : undefined;
     const files = attachments(body.attachments);
-    if (sid && selection.agent && selection.agent !== selectionOf(sid).agent) throw new RunError("bad_request", "Use Continue with to switch agents.");
-    // Claude Code is at work on it (here, in VS Code or in a terminal): the message waits its turn.
-    if (sid && shouldQueue(sid)) return send(200, { session_id: sid, queued: enqueue(sid, body.cwd, body.text, files, selection) });
-    const session_id = await sendMessage({ cwd: body.cwd, session_id: sid, text: body.text, attachments: files, ...selection });
-    return send(200, { session_id });
+    // The conversation (its root session): the picker's agent gets the message (conversation.ts).
+    const cid = typeof body.session_id === "string" ? rootOf(body.session_id) : undefined;
+    // An agent of the conversation is at work (here, in VS Code or in a terminal): the message waits its turn.
+    if (cid && shouldQueue(cid)) return send(200, { session_id: cid, queued: enqueue(cid, body.cwd, body.text, files, selection) });
+    const target = await sendInConversation({ cwd: body.cwd, session_id: cid, text: body.text, attachments: files, ...selection });
+    return send(200, { session_id: cid ?? target, target });
   }
-  const [, id, what] = action;
-  if (what === "handoff") {
-    if (!selection.agent) throw new RunError("bad_request", "Choose an agent.");
-    return send(200, await handoff(db, id, selection.agent, selection.model));
-  }
+  const [, sid, what] = action;
+  const id = rootOf(sid);
   if (what === "interrupt") {
     stopped(id);
-    return send(200, { ok: await interrupt(id) });
+    return send(200, { ok: await interrupt(workingPart(id) ?? sid) });
   }
   if (what === "queue") {
     await queueAct(id, String(body.op), { ...body, attachments: body.op === "restore" ? attachments(body.attachments?.map((x: any) => x?.id)) : undefined });
     return send(200, queueOf(id));
   }
   const answers = body.answers && typeof body.answers === "object" ? (body.answers as Record<string, string>) : undefined;
-  send(200, { ok: answer(id, String(body.ask_id), body.allow === true, typeof body.text === "string" ? body.text : undefined, answers) });
+  const askId = String(body.ask_id);
+  send(200, { ok: answer(workingPart(id, askId) ?? sid, askId, body.allow === true, typeof body.text === "string" ? body.text : undefined, answers) });
 }
 
 // One attachment, as the raw body. Its name comes in x-name (URI-encoded), its type in content-type.
@@ -278,22 +279,58 @@ async function upload(req: IncomingMessage, url: URL, send: (status: number, bod
 function live(db: DatabaseSync, s: Session, req: IncomingMessage, res: ServerResponse) {
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
   const emit = (type: string, data: unknown) => res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+  // `s` is the conversation's root session; its items come from all its sessions (conversation.ts).
+  const summary = () => ({ ...s, ...conversationSelection(s.id) });
+  let lastSummary = "";
+  // The summary (title, folder, the agent that spoke last) only when it changed: the page loads the
+  // session list again on each one.
+  const emitSummary = () => {
+    const now = JSON.stringify(summary());
+    if (now !== lastSummary) {
+      lastSummary = now;
+      emit("session", JSON.parse(now));
+    }
+  };
 
   let sent = new Map<string, string>();
   let lastAct = "";
   let lastQueue = "";
-  let lastSize = -1;
+  let lastSizes = "";
+  let lastRun = "";
   const remember = (items: Item[]) => {
     sent = new Map(items.slice(-WINDOW).map((x) => [x.id, JSON.stringify(x)]));
   };
+  const items = () => conversationItems(s.id) as Item[];
 
   try {
-    const all = transcript(s.path);
+    const all = items();
     remember(all);
-    emit("reset", { session: { ...s, ...selectionOf(s.id) }, ...page(all, null) });
+    emit("reset", { session: summary(), ...page(all, null) });
+    lastSummary = JSON.stringify(summary());
   } catch (e) {
     emit("error", { message: String(e) });
   }
+
+  // The runs of all sessions of the conversation; a session that joins (another agent) is added.
+  const stops = new Map<string, () => void>();
+  const emitRun = () => {
+    const st = JSON.stringify(conversationState(s.id));
+    if (st !== lastRun) {
+      lastRun = st;
+      emit("run", JSON.parse(st));
+    }
+  };
+  const follow = () => {
+    for (const p of partsOf(s.id)) {
+      if (stops.has(p.id)) continue;
+      stops.set(p.id, subscribe(p.id, (e) => {
+        if (e.type === "error") emit("error", { message: e.message });
+        if (["busy", "idle", "ask", "asked", "done", "error", "started", "closed"].includes(e.type)) emitRun();
+        // The agent writes its file as it goes; read it now, not at the next poll.
+        if (e.type === "text" || e.type === "tool" || e.type === "done") setTimeout(poll, 50);
+      }));
+    }
+  };
 
   const poll = () => {
     try {
@@ -302,47 +339,45 @@ function live(db: DatabaseSync, s: Session, req: IncomingMessage, res: ServerRes
         lastQueue = q;
         emit("queue", JSON.parse(q));
       }
-      const act = JSON.stringify(activity(s.id));
+      const act = JSON.stringify(conversationActivity(s.id));
       if (act !== lastAct) {
         lastAct = act;
         emit("activity", JSON.parse(act));
       }
-      const size = statSync(s.path).size;
-      if (size === lastSize) return;
-      lastSize = size;
+      follow();
+      emitRun();
+      const parts = partsOf(s.id);
+      const sizes = parts.map((p) => p.id + ":" + statSync(p.path).size).join(",");
+      if (sizes === lastSizes) return;
+      lastSizes = sizes;
       // The index learns the title and the folder of a new session after its first records.
-      indexFile(db, s.path);
+      for (const p of parts) indexFile(db, p.path);
       resolveRepos(db);
       const fresh = session(db, s.id);
-      if (fresh && JSON.stringify(fresh) !== JSON.stringify(s)) {
-        s = fresh;
-        emit("session", s);
-      }
-      const all = transcript(s.path);
+      if (fresh) s = fresh;
+      const all = items();
       const tail = all.slice(-WINDOW);
       const changed: Item[] = [];
       for (const x of tail) if (sent.get(x.id) !== JSON.stringify(x)) changed.push(x);
-      // An item that is not on the branch now: a rewind or a fork. The page starts again.
+      // An item that is not there now: a rewind, a fork, or an item that moved in time order.
       const ids = new Set(all.map((x) => x.id));
-      if ([...sent.keys()].some((id) => !ids.has(id))) {
+      const order = tail.map((x) => x.id).filter((id) => sent.has(id));
+      const before = [...sent.keys()].filter((id) => ids.has(id));
+      if ([...sent.keys()].some((id) => !ids.has(id)) || order.join() !== before.slice(-order.length).join()) {
         remember(all);
-        emit("reset", { session: { ...s, ...selectionOf(s.id) }, ...page(all, null) });
+        emit("reset", { session: summary(), ...page(all, null) });
       } else if (changed.length) {
         remember(all);
         emit("items", { items: changed });
       }
+      // The title, or the agent that spoke last (the picker follows it), can change.
+      emitSummary();
     } catch {
-      // The file can be replaced while it is read; the next poll reads it again.
+      // A file can be replaced while it is read; the next poll reads it again.
     }
   };
-  emit("run", stateOf(s.id));
-  const stop = subscribe(s.id, (e, state) => {
-    if (e.type === "error") emit("error", { message: e.message });
-    if (e.type === "closed") emit("run", null);
-    else if (["busy", "idle", "ask", "asked", "done", "error", "started"].includes(e.type)) emit("run", state);
-    // Claude Code writes the file as it goes; read it now, not at the next poll.
-    if (e.type === "text" || e.type === "tool" || e.type === "done") setTimeout(poll, 50);
-  });
+  follow();
+  emitRun();
 
   const timer = setInterval(poll, POLL_MS);
   const ping = setInterval(() => res.write(": ping\n\n"), PING_MS);
@@ -350,6 +385,16 @@ function live(db: DatabaseSync, s: Session, req: IncomingMessage, res: ServerRes
   req.on("close", () => {
     clearInterval(timer);
     clearInterval(ping);
-    stop();
+    for (const stop of stops.values()) stop();
   });
+}
+
+// The Claude Code or Codex process that holds a session of the conversation.
+function conversationActivity(id: string): Activity {
+  const live = liveProcesses();
+  for (const p of partsOf(id)) {
+    const a = activity(p.id, live);
+    if (a) return a;
+  }
+  return null;
 }

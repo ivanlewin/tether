@@ -49,12 +49,12 @@ Install and sign in to each CLI you want to use. Claude runs through the Claude 
 Codex runs through [`codex app-server`](https://learn.chatgpt.com/docs/app-server), using its own
 login and configuration. Coding tasks use those accounts; the OpenAI key below is for voice.
 
-To continue after a plan limit, stop the current task, finish or remove queued messages, choose a model under
-the other agent’s tab, and click **Continue** in the composer’s confirmation strip. Tether starts
-a new native session in the same folder with the opening request and recent conversation,
-including tool results (up to 60,000 characters). The original session stays intact. This is a
-context handoff; native session IDs, hidden reasoning, and permission decisions are not transferred.
-Switching is manual. Close a session in its original app before continuing it in Tether; Codex
+To continue with the other agent (for example after a plan limit), choose it in the composer's
+picker and send. The conversation stays one conversation: the first time, Tether starts the other
+agent's native session in the same folder with the conversation so far as context (up to 60,000
+characters, tool results included); when you go back to an agent, its own session continues with
+only what happened since its last turn. A thin line shows where the agent changed. Hidden
+reasoning and permission decisions are not transferred. Switching is manual. Close a session in its original app before continuing it in Tether; Codex
 ownership detection uses open rollout files where available.
 
 Codex sessions can be read, searched, continued, and archived in Tether. Manage their names and
