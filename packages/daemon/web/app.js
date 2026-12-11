@@ -1100,15 +1100,39 @@ function focusComposer() {
 }
 if (EMBED === "vscode") addEventListener("message", (e) => { if (e.source === parent && e.data?.type === "focus") focusComposer(); });
 
-// Copy from the conversation: the same text, without the extra line breaks that each block adds.
+// Copy from the conversation: the same text, without the extra line breaks that each block adds,
+// and without what is folded (the browser copies the text of a closed steps block or step too).
+const FOLDED = "details.steps:not([open]), .steps details:not([open])";
 conv.addEventListener("copy", (e) => {
   const sel = getSelection();
   if (!sel || sel.isCollapsed || !e.clipboardData) return;
-  const plain = sel.toString();
-  const tidy = tidyPaste(plain);
-  if (tidy === plain) return;
   const box = document.createElement("div");
-  for (let i = 0; i < sel.rangeCount; i++) box.appendChild(sel.getRangeAt(i).cloneContents());
+  let folded = false;
+  for (let i = 0; i < sel.rangeCount; i++) {
+    const r = sel.getRangeAt(i).cloneRange();
+    const at = (n) => (n.nodeType === 1 ? n : n.parentElement)?.closest("details.steps:not([open])");
+    const a = at(r.startContainer), b = at(r.endContainer);
+    if (a && a === b) continue; // all of it is in one folded block
+    if (a) { r.setStartAfter(a); folded = true; }
+    if (b) { r.setEndBefore(b); folded = true; }
+    box.appendChild(r.cloneContents());
+  }
+  for (const d of box.querySelectorAll(FOLDED)) {
+    folded = true;
+    if (d.matches(".steps")) d.remove();
+    else for (const c of [...d.children]) if (c.tagName !== "SUMMARY") c.remove();
+  }
+  let plain = sel.toString();
+  if (folded) {
+    // innerText needs layout to give the line breaks of the blocks.
+    box.style.cssText = "position:fixed;left:-99999px;top:0;width:800px;white-space:normal";
+    conv.appendChild(box);
+    plain = box.innerText;
+    box.remove();
+    box.style.cssText = "";
+  }
+  const tidy = tidyPaste(plain);
+  if (tidy === plain && !folded) return;
   e.clipboardData.setData("text/plain", tidy);
   e.clipboardData.setData("text/html", box.innerHTML);
   e.preventDefault();
