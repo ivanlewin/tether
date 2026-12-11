@@ -1,7 +1,7 @@
 // Tether web app: Claude Code sessions in the browser. See DESIGN.md, "Web app".
 import { createModelPicker } from "/web/model-picker.js";
 import { readApiResponse } from "/web/api.js";
-import { markdown, codeBlock } from "/web/md.js";
+import { markdown, codeBlock, copyText } from "/web/md.js";
 import { richText, tidyPaste } from "/web/editor.js";
 import { startVoice, stopVoice, voiceOn, voiceSession, toggleMute, chosenVoice, chooseVoice } from "/web/voice.js";
 
@@ -653,6 +653,7 @@ function build(it) {
     case "assistant": {
       const d = el("div", "msg-assistant");
       d.appendChild(markdown(it.text));
+      d.appendChild(msgActions("assistant", it.text));
       return d;
     }
     case "notice": {
@@ -1112,6 +1113,109 @@ conv.addEventListener("copy", (e) => {
   e.clipboardData.setData("text/html", box.innerHTML);
   e.preventDefault();
 });
+
+// --- message actions ------------------------------------------------------------------------------
+// On hover under a message: Copy; for a reply also Read aloud and Quote; for the person's message
+// Edit (back into the message box, to change and send again). Read aloud uses the system's speech
+// voices (free, on this Mac), Spanish or English from the text.
+
+const MSG_ICON = {
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
+  done: '<path d="m5 12 5 5 9-10"/>',
+  speak: '<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>',
+  stop: '<rect x="7" y="7" width="10" height="10" rx="2"/>',
+  quote: '<path d="M4 7h7M4 12h16M4 17h16"/><path d="M15 4v6"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+};
+const canSpeak = "speechSynthesis" in window && typeof SpeechSynthesisUtterance === "function";
+
+function msgActions(kind, md) {
+  const bar = el("div", "mact");
+  const btn = (icon, label, fn) => {
+    const b = el("button", "mbtn");
+    b.type = "button";
+    b.title = label;
+    b.setAttribute("aria-label", label);
+    b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${MSG_ICON[icon]}</svg>`;
+    b.onclick = (e) => { e.stopPropagation(); fn(b); };
+    bar.appendChild(b);
+    return b;
+  };
+  const setIcon = (b, icon) => (b.querySelector("svg").innerHTML = MSG_ICON[icon]);
+  btn("copy", kind === "user" ? "Copy the message" : "Copy the reply", async (b) => {
+    const ok = await copyText(md);
+    setIcon(b, ok ? "done" : "copy");
+    b.classList.toggle("ok", ok);
+    setTimeout(() => { setIcon(b, "copy"); b.classList.remove("ok"); }, 1500);
+  });
+  if (kind === "assistant") {
+    if (canSpeak) btn("speak", "Read aloud", (b) => readAloud(md, b, setIcon));
+    btn("quote", "Quote in the message box", () => {
+      const quote = tidyPaste(md).split("\n").map((l) => (l.trim() ? "> " + l : ">")).join("\n");
+      const before = text.value.replace(/\s+$/, "");
+      text.value = (before ? before + "\n\n" : "") + quote + "\n\n";
+      text.focus();
+      text.setSelectionRange(text.value.length, text.value.length);
+      text.dispatchEvent(new Event("input"));
+    });
+  } else {
+    btn("edit", "Edit and send again", () => {
+      text.value = md;
+      text.focus();
+      text.setSelectionRange(md.length, md.length);
+      text.dispatchEvent(new Event("input"));
+    });
+  }
+  return bar;
+}
+
+// Read aloud: plain sentences (code blocks are named, not read), in short parts (long ones can stop
+// halfway in some browsers). A second click, or another reply, stops it.
+let reading = null; // { button, setIcon }
+function readAloud(md, b, setIcon) {
+  const was = reading;
+  if (was) {
+    reading = null;
+    speechSynthesis.cancel();
+    was.setIcon(was.button, "speak");
+    if (was.button === b) return;
+  }
+  const plain = md
+    .replace(/```[\s\S]*?```/g, " (code block) ")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, "")
+    .replace(/[*_~|]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!plain) return;
+  const spanish = (plain.match(/[áéíóúñ¿¡]|\b(el|la|los|las|que|para|con|una|está|pero|también)\b/gi) || []).length > plain.split(" ").length / 25;
+  const lang = spanish ? "es" : "en";
+  const voices = speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith(lang));
+  const voice = voices.find((v) => /premium|enhanced|siri/i.test(v.name)) ?? voices.find((v) => v.localService) ?? voices[0];
+  const parts = plain.match(/[^.!?;:]+[.!?;:]*\s*/g)?.reduce((out, s) => {
+    if (out.length && (out.at(-1) + s).length < 240) out[out.length - 1] += s;
+    else out.push(s);
+    return out;
+  }, []) ?? [plain];
+  reading = { button: b, setIcon };
+  setIcon(b, "stop");
+  b.title = "Stop reading";
+  parts.forEach((p, i) => {
+    const u = new SpeechSynthesisUtterance(p);
+    u.lang = spanish ? "es-ES" : "en-US";
+    if (voice) u.voice = voice;
+    if (i === parts.length - 1) {
+      u.onend = u.onerror = () => {
+        if (reading?.button !== b) return;
+        reading = null;
+        setIcon(b, "speak");
+        b.title = "Read aloud";
+      };
+    }
+    speechSynthesis.speak(u);
+  });
+}
 
 // --- quote a selection -----------------------------------------------------------------------------
 // Select text in the conversation: an "Ask Claude" button shows above it (as in ChatGPT). A click
@@ -1763,6 +1867,7 @@ function userMessage(text, pics, files, voice) {
     b.appendChild(t);
     if (voice) voiceMark(t);
     d.appendChild(b);
+    d.appendChild(msgActions("user", text));
     requestAnimationFrame(() => {
       b.classList.add("folded");
       if (t.scrollHeight <= t.clientHeight + 2) return b.classList.remove("folded");
