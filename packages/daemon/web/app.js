@@ -1098,7 +1098,20 @@ function focusComposer() {
   if (getSelection()?.toString().trim()) return;
   text.focus();
 }
-if (EMBED === "vscode") addEventListener("message", (e) => { if (e.source === parent && e.data?.type === "focus") focusComposer(); });
+// The first click in the tab gives it the focus while the mouse is still down (it can start a text
+// selection): the message box takes the focus after the mouse lets go, if no text is selected then.
+let mouseDown = false, focusLater = false;
+addEventListener("mousedown", () => { mouseDown = true; }, true);
+addEventListener("mouseup", () => {
+  mouseDown = false;
+  if (focusLater) { focusLater = false; setTimeout(focusComposer, 0); }
+}, true);
+addEventListener("blur", () => { mouseDown = false; focusLater = false; });
+if (EMBED === "vscode") addEventListener("message", (e) => {
+  if (e.source !== parent || e.data?.type !== "focus") return;
+  if (mouseDown) focusLater = true;
+  else focusComposer();
+});
 
 // Copy from the conversation: the same text, without the extra line breaks that each block adds,
 // and without what is folded (the browser copies the text of a closed steps block or step too).
