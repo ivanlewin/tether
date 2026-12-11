@@ -104,11 +104,14 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
         if (url.pathname === "/talk") {
           // native: the Mac's microphone and speaker (the VS Code tab), instead of the page's WebRTC.
           if ((typeof body.sdp !== "string" && body.native !== true) || typeof body.cwd !== "string") return send(400, { error: "bad_request", message: "cwd, and sdp or native, are required." });
+          let talk: Talk | undefined;
           try {
             const selected = validateSelection(body);
-            const talk = new Talk({ ...selected, cwd: body.cwd, session_id: typeof body.session_id === "string" ? body.session_id : undefined, title: typeof body.title === "string" ? body.title : undefined, voice: typeof body.voice === "string" ? body.voice : undefined });
+            talk = new Talk({ ...selected, cwd: body.cwd, session_id: typeof body.session_id === "string" ? body.session_id : undefined, title: typeof body.title === "string" ? body.title : undefined, voice: typeof body.voice === "string" ? body.voice : undefined });
             return send(200, await talk.start(body.native === true ? null : body.sdp));
           } catch (e) {
+            // A start that failed is not a live voice.
+            talk?.end(e instanceof Error ? e.message : String(e));
             const code = e instanceof LiveError ? e.code : "talk_failed";
             return send(code === "no_key" ? 409 : 502, { error: code, message: e instanceof Error ? e.message : String(e) });
           }

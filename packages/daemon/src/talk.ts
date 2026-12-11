@@ -90,6 +90,11 @@ export class Talk {
   // With an SDP offer: WebRTC from the browser, which has the microphone. Without one (null): the
   // Mac's own microphone and speaker through tether-audio, over GPT-Live's WebSocket (macaudio.ts).
   async start(sdp: string | null): Promise<{ talk_id: string; live_id: string; sdp?: string }> {
+    // One live voice at a time, in all pages and windows: a new one ends the others (their pages
+    // show why). It happens before the new GPT-Live session, so two never talk at once.
+    for (const t of talks.values()) if (t !== this && !t.ended) t.end("Another voice conversation started.");
+    // In the list at once: a second start at the same moment sees this one and ends it.
+    talks.set(this.id, this);
     const { cwd } = this.target;
     const resume = this.session_id;
     if (resume) {
