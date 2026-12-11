@@ -30,16 +30,19 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     promptId = m.id;
     const text = m.params.prompt.filter((b) => b.type === 'text').map((b) => b.text).join('');
     update({ sessionUpdate: 'session_info_update', title: 'Fixture conversation' });
-    if (text.endsWith('ask permission')) {
-      const call = { sessionUpdate: 'tool_call', toolCallId: 'call-1', name: 'run_command', kind: 'execute', title: 'git status', status: 'pending', rawInput: { CommandLine: 'git status', toolSummary: 'Show the status' } };
+    const mcp = text.endsWith('call mcp');
+    if (text.endsWith('ask permission') || mcp) {
+      const call = mcp
+        ? { sessionUpdate: 'tool_call', toolCallId: 'call-2', name: 'call_mcp_tool', kind: 'execute', title: 'MCP Tool resolve-library-id', status: 'pending', rawInput: { ServerName: 'context7', ToolName: 'resolve-library-id', Arguments: { libraryName: 'react' } } }
+        : { sessionUpdate: 'tool_call', toolCallId: 'call-1', name: 'run_command', kind: 'execute', title: 'git status', status: 'pending', rawInput: { CommandLine: 'git status', toolSummary: 'Show the status' } };
       update(call);
-      permission = 900;
+      permission = mcp ? 901 : 900;
       emit({ id: permission, method: 'session/request_permission', params: { sessionId: id, toolCall: call, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] } });
     } else finish();
   } else if (m.method === 'session/cancel') { if (promptId !== null) finish('cancelled'); }
   else if (m.id === permission && m.result) {
     const allowed = m.result.outcome?.optionId === 'allow';
-    update({ sessionUpdate: 'tool_call_update', toolCallId: 'call-1', status: allowed ? 'completed' : 'failed', rawOutput: { output: allowed ? 'On branch main' : 'Denied' } });
+    update({ sessionUpdate: 'tool_call_update', toolCallId: m.id === 901 ? 'call-2' : 'call-1', status: allowed ? 'completed' : 'failed', rawOutput: { output: allowed ? 'On branch main' : 'Denied' } });
     permission = null;
     finish();
   }

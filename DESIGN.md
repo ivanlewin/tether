@@ -739,6 +739,10 @@ database, so Tether writes its own copy of each session from the updates, as Cla
 in `agy/<session id>.jsonl` next to the index: the index, search and the views read it like a
 Claude Code session. Models come from `agy models` (the person's plan: the free plan has only
 Hydrogen). Rename and move are refused (Antigravity's storage would not follow); archive works.
+Sessions start in the CLI's mode (its `agentMode` setting, else Auto). Auto still asks before each
+MCP call and before each command that leaves its sandbox (network, git writes). Tether answers
+"allow" for MCP calls (`call_mcp_tool`), which show as `mcp__<server>__<tool>`; commands outside
+the sandbox still ask (2026-12-11).
 
 **Commands per agent and /mcp (2026-12-10).** The "/" menu shows the commands of the agent in the
 picker: Claude Code's own list (with the person's skills), Codex's skills (`skills/list`; a message

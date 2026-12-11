@@ -79,6 +79,15 @@ test("Antigravity as a third agent", async (t) => {
       assert.equal(tool.name, "Bash");
       assert.equal(tool.result.text, "On branch main");
     });
+    await t.test("MCP calls go through without a question, named as Claude Code names them", async () => {
+      await call("/run", { cwd: root, session_id: claude, text: "call mcp", agent: "agy" });
+      await until(() => trace().some((c) => c.id === 901 && c.result));
+      await until(() => !stateOf(agy)?.busy);
+      assert.equal(stateOf(agy)?.asks.length ?? 0, 0);
+      assert.ok(trace().some((c) => c.id === 901 && c.result?.outcome?.optionId === "allow"));
+      const tools = transcript(join(AGY_DIR, `${agy}.jsonl`)).filter((i) => i.kind === "tool") as any[];
+      assert.equal(tools.at(-1).name, "mcp__context7__resolve-library-id");
+    });
     await t.test("Antigravity sessions cannot be renamed or moved as Claude files", async () => {
       const r = await call(`/sessions/${agy}/rename`, { title: "Oops" });
       assert.equal(r.status, 409);

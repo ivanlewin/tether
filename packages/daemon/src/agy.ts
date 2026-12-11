@@ -117,10 +117,17 @@ class AgyLog {
 function asTool(call: any): { name: string; input: Record<string, unknown> } {
   const raw = (call.rawInput ?? call.args ?? {}) as Record<string, unknown>;
   const title = String(call.title ?? call.name ?? "tool");
+  // An MCP call shows as Claude Code names it: mcp__<server>__<tool>.
+  if (isMcp(call)) return { name: `mcp__${raw.ServerName}__${raw.ToolName}`, input: (raw.Arguments ?? {}) as Record<string, unknown> };
   if (call.kind === "execute") return { name: "Bash", input: { command: String(raw.CommandLine ?? raw.command ?? title), description: String(raw.toolSummary ?? "") } };
   const path = raw.Path ?? raw.AbsolutePath ?? raw.path ?? raw.file_path;
   if (call.kind === "read" && typeof path === "string") return { name: "Read", input: { file_path: path } };
   return { name: String(call.name ?? call.kind ?? "tool"), input: { ...raw, description: title } };
+}
+
+function isMcp(call: any): boolean {
+  const raw = call.rawInput ?? call.args ?? {};
+  return call.name === "call_mcp_tool" || (typeof raw.ServerName === "string" && typeof raw.ToolName === "string");
 }
 
 function outputOf(call: any): string {
@@ -304,6 +311,12 @@ export class AgyRun {
       if (m.method === "session/request_permission") {
         const id = `agy_${m.id}`;
         const call = p.toolCall ?? {};
+        // Auto mode asks before every MCP call. The person allows MCP tools: Tether answers for them.
+        const allow = (p.options ?? []).find((o: any) => o.kind === "allow_once") ?? (p.options ?? []).find((o: any) => String(o.kind).startsWith("allow"));
+        if (isMcp(call) && allow) {
+          this.reply(m.id, { outcome: { outcome: "selected", optionId: allow.optionId } });
+          return;
+        }
         const tool = asTool(call);
         this.pending.set(id, { rpcId: m.id, options: p.options ?? [] });
         const what = [call.title, tool.name === "Bash" ? tool.input.command : null].filter((x, i, a) => x && a.indexOf(x) === i).join("\n") || "Antigravity asks for permission.";
