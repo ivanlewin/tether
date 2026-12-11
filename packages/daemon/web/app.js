@@ -417,6 +417,9 @@ const conv = $("conv"), scroller = $("scroller");
 const nodes = new Map(); // item id → element
 let es = null, firstId = null, more = false;
 let sess = null; // the open session's summary
+// The voice's own conversation: it stays with it while the person opens other conversations.
+// { session_id (null until a new session has one), cwd, title, agent, model }
+let vt = null;
 let act = null; // the Claude Code process that has the session open
 let run = null; // the daemon's own run of it: { busy, asks, error }
 let newCwd = null; // the folder of a new session that has no message yet
@@ -446,7 +449,7 @@ $("cancelHandoff").onclick = () => { selectAgent(sess?.agent || "claude", sess?.
 function open(id, push, replace) {
   if (push) history[replace ? "replaceState" : "pushState"](null, "", `/?session=${id}`);
   // The voice talks to one session; it ends when another one opens.
-  if (voiceOn() && voiceSession() !== id) stopVoice();
+  // The voice goes on with its own conversation while another one is open (see talk()).
   saveDraft();
   modelPicker.close();
   current = id;
@@ -1016,6 +1019,7 @@ function setStatus(msg, error) {
 // another SDK app → a message waits in the queue until the session is free, because two writers
 // fork a session. While Claude Code works here, a message waits in the queue too.
 function compose() {
+  voiceWhere();
   const other = !newCwd && act && !run;
   const handoff = other && act.entrypoint === "claude-vscode" && act.status === "idle";
   const held = other && !handoff;
@@ -1856,19 +1860,41 @@ function voiceMark(node) {
   node.prepend(m);
 }
 
-function talk() {
-  if (voiceOn()) return stopVoice();
-  const cwd = newCwd || sess?.cwd || startedIn;
-  if (!cwd || $("talk").disabled) return;
+// Is the voice's conversation the one on screen?
+function voiceHere() {
+  return !!vt && (vt.session_id ? current === vt.session_id : !current && newCwd === vt.cwd);
+}
+
+// The strip says where the voice is when another conversation is on screen, with a way back.
+function voiceWhere() {
+  const b = $("vwhere");
+  const away = voiceOn() && vt && !voiceHere();
+  b.hidden = !away;
+  if (away) b.textContent = `Voice in “${vt.title || "a new session"}” · Go there`;
+}
+$("vwhere").onclick = () => {
+  if (!vt) return;
+  if (vt.session_id) open(vt.session_id, true);
+  else newSession(vt.cwd, true);
+};
+
+// target: the conversation to talk to (a restart with another voice keeps the voice's own).
+function talk(target) {
+  if (voiceOn() && !target) return stopVoice();
+  const t = target ?? { session_id: newCwd ? null : current, cwd: newCwd || sess?.cwd || startedIn, title: sess?.title, ...selection() };
+  if (!t.cwd || (!target && $("talk").disabled)) return;
+  vt = t;
   setStatus("");
   startVoice(
     // VS Code tabs cannot use the microphone: there the daemon uses the Mac's own (macaudio.ts).
-    { ...selection(), cwd, session_id: newCwd ? undefined : current, title: sess?.title, native: EMBED === "vscode" },
+    { agent: t.agent, model: t.model, cwd: t.cwd, session_id: t.session_id ?? undefined, title: t.title, native: EMBED === "vscode" },
     {
-      onChange: compose,
+      onChange: () => { compose(); voiceWhere(); },
       onNotice: (msg, isError) => setStatus(msg, isError),
-      // The words that went to Claude Code show at once, as a typed message does.
+      // The words that went to the agent show at once, as a typed message does: only in the
+      // voice's own conversation.
       onHeard: (said) => {
+        if (!voiceHere()) return;
         const bubble = userMessage(said, [], [], true);
         bubble.classList.add("pending");
         pending.push({ text: said.trim(), node: bubble });
@@ -1876,19 +1902,25 @@ function talk() {
         $("empty")?.remove();
         scroller.scrollTop = scroller.scrollHeight;
       },
-      // A new session started by voice: open it, and keep the words on screen.
+      // A new session started by voice: open it when its page is on screen (keep the words), else
+      // only remember it.
       onSession: (id) => {
-        const keep = pending;
-        open(id, true, true);
-        startedIn = cwd;
-        pending = keep;
-        for (const p of pending) conv.appendChild(p.node);
+        const here = voiceHere();
+        vt = { ...vt, session_id: id };
+        if (here) {
+          const keep = pending;
+          open(id, true, true);
+          startedIn = t.cwd;
+          pending = keep;
+          for (const p of pending) conv.appendChild(p.node);
+        }
         loadGroups();
+        voiceWhere();
       },
     },
   );
 }
-$("talk").onclick = talk;
+$("talk").onclick = () => talk();
 
 // The voice picker. A change during a conversation restarts the voice with the new one; the
 // session with Claude Code goes on as it is.
@@ -1939,8 +1971,10 @@ if (EMBED === "vscode") {
 $("vpick").onchange = () => {
   chooseVoice($("vpick").value);
   if (!voiceOn()) return;
+  // The same conversation, with the new voice (also when another conversation is on screen).
+  const again = vt;
   stopVoice();
-  setTimeout(talk, 300);
+  setTimeout(() => talk(again), 300);
 };
 loadVoices();
 $("hang").onclick = () => stopVoice();
@@ -2055,7 +2089,6 @@ function settle(items) {
 
 function newSession(cwd, push) {
   if (push) history.pushState(null, "", `/?cwd=${encodeURIComponent(cwd)}`);
-  stopVoice();
   saveDraft();
   es?.close(); es = null;
   current = null; sess = null; act = null; run = null; pending = [];
