@@ -96,6 +96,10 @@
         "title": "New session here"
       },
       {
+        "command": "tether.openTerminal",
+        "title": "Open a terminal here"
+      },
+      {
         "command": "tether.openSessionInClaude",
         "title": "Open in Claude Code"
       }
@@ -148,6 +152,10 @@
         },
         {
           "command": "tether.newSessionHere",
+          "when": "false"
+        },
+        {
+          "command": "tether.openTerminal",
           "when": "false"
         },
         {

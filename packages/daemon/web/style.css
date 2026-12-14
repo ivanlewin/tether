@@ -542,9 +542,10 @@ body.answering .qcard.open-q { display: none; }
 /* Message actions: on hover under a message. */
 .mact { display: flex; gap: 2px; margin-top: 4px; opacity: 0; transition: opacity 0.12s; }
 .msg-user .mact { justify-content: flex-end; margin-top: 0; }
-.msg-assistant:hover .mact, .msg-user:hover .mact, .mact:focus-within { opacity: 1; }
+.msg-assistant:hover .mact, .msg-user:hover .mact, .mact:focus-within, .mact:has(.mbtn.speak.on) { opacity: 1; }
 @media (hover: none) { .mact { opacity: 1; } }
 .mbtn { width: 28px; height: 26px; border: 0; border-radius: 7px; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; padding: 0; }
 .mbtn svg { width: 15px; height: 15px; }
 .mbtn:hover, .mbtn:focus-visible { background: var(--sunk); color: var(--fg); outline: none; }
 .mbtn.ok { color: var(--ok); }
+.mbtn.speak.on { color: var(--fg); background: var(--sunk); }

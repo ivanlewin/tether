@@ -92,6 +92,7 @@ function sessionItems(x) {
     { label: "Move to another folder…", run: () => listAct("move", s) }]),
     x.archived ? { label: "Unarchive", run: () => listAct("unarchive", s) } : { label: "Archive", run: () => listAct("archive", s) },
     { label: "Copy session id", run: () => listAct("copyId", s) },
+    ...(x.cwd ? [{ label: "Open a terminal in its folder", run: () => listAct("terminal", { path: x.cwd }) }] : []),
     null,
     ...(x.agent === "codex" ? [] : [{ label: "Move to Trash…", danger: true, run: () => listAct("trash", s) }]),
   ];
@@ -114,7 +115,8 @@ function groupMenu(head, g) {
   if (EMBED !== "vscode") return;
   const scope = g.groupKey ? { groupKey: g.groupKey } : { subKey: g.subKey };
   const items = () => [
-    ...(g.deleted ? [] : [{ label: "New session here", run: () => { newSession(g.path, true); document.body.classList.remove("side-open"); } }, null]),
+    ...(g.deleted ? [] : [{ label: "New session here", run: () => { newSession(g.path, true); document.body.classList.remove("side-open"); } },
+      { label: "Open a terminal here", run: () => listAct("terminal", { path: g.path }) }, null]),
     { label: "Archive all sessions", run: () => listAct("archiveAll", scope) },
     { label: "Move all sessions to…", run: () => listAct("moveAll", scope) },
     null,
@@ -346,6 +348,15 @@ function renderGroups() {
       sh.append(el("span", "name", s.name));
       if (pinnedSub) sh.appendChild(el("span", "badge", "current"));
       sh.appendChild(el("span", "n", `${s.sessions.length} · ${ago(s.updated_at)}`));
+      if (s.exists && EMBED === "vscode") {
+        // A VS Code terminal in this folder (the extension opens it).
+        const term = el("button", "add");
+        term.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 17 5-5-5-5"/><path d="M12 19h7"/></svg>';
+        term.title = `Open a terminal in ${home(s.path)}`;
+        term.setAttribute("aria-label", term.title);
+        term.onclick = (e) => { e.stopPropagation(); listAct("terminal", { path: s.path }); };
+        sh.appendChild(term);
+      }
       if (s.exists) {
         const add = el("button", "add");
         add.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
@@ -463,6 +474,7 @@ function open(id, push, replace) {
   startedIn = null;
   sess = null; act = null; run = null; pending = [];
   resetQueue();
+  stopReading();
   renderGroups();
   es?.close();
   nodes.clear();
@@ -1155,8 +1167,8 @@ conv.addEventListener("copy", (e) => {
 
 // --- message actions ------------------------------------------------------------------------------
 // On hover under a message: Copy; for a reply also Read aloud and Quote; for the person's message
-// Edit (back into the message box, to change and send again). Read aloud uses the system's speech
-// voices (free, on this Mac), Spanish or English from the text.
+// Edit (back into the message box, to change and send again). Read aloud uses OpenAI's speech model
+// in the voice chosen for voice mode (the daemon's speech.ts).
 
 const MSG_ICON = {
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
@@ -1166,7 +1178,6 @@ const MSG_ICON = {
   quote: '<path d="M4 7h7M4 12h16M4 17h16"/><path d="M15 4v6"/>',
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
 };
-const canSpeak = "speechSynthesis" in window && typeof SpeechSynthesisUtterance === "function";
 
 function msgActions(kind, md) {
   const bar = el("div", "mact");
@@ -1188,7 +1199,10 @@ function msgActions(kind, md) {
     setTimeout(() => { setIcon(b, "copy"); b.classList.remove("ok"); }, 1500);
   });
   if (kind === "assistant") {
-    if (canSpeak) btn("speak", "Read aloud", (b) => readAloud(md, b, setIcon));
+    const speak = btn("speak", "Read aloud", () => readAloud(md));
+    speak.classList.add("speak");
+    speakText.set(speak, md);
+    paintSpeaker(speak);
     btn("quote", "Quote in the message box", () => {
       const quote = tidyPaste(md).split("\n").map((l) => (l.trim() ? "> " + l : ">")).join("\n");
       const before = text.value.replace(/\s+$/, "");
@@ -1208,18 +1222,36 @@ function msgActions(kind, md) {
   return bar;
 }
 
-// Read aloud: plain sentences (code blocks are named, not read), in short parts (long ones can stop
-// halfway in some browsers). A second click, or another reply, stops it.
-let reading = null; // { button, setIcon }
-function readAloud(md, b, setIcon) {
-  const was = reading;
-  if (was) {
-    reading = null;
-    speechSynthesis.cancel();
-    was.setIcon(was.button, "speak");
-    if (was.button === b) return;
-  }
-  const plain = md
+// Read aloud: plain sentences (code blocks are named, not read), in parts: a short first part, so
+// the voice starts soon, then longer ones, each asked for while the one before plays. One reply
+// reads at a time. Each Read aloud button shows the state of its own reply, so a reply that is
+// drawn again (or the same reply in another place) keeps it. A second click stops it.
+let reading = null; // { md, ac: AbortController, audio }
+let readError = null; // the last Read aloud error in the status line, cleared by the next read
+const speakText = new WeakMap(); // Read aloud button → the reply it reads
+
+function paintSpeaker(b) {
+  const on = reading?.md === speakText.get(b);
+  const label = on ? "Stop reading" : "Read aloud";
+  b.querySelector("svg").innerHTML = MSG_ICON[on ? "stop" : "speak"];
+  b.title = label;
+  b.setAttribute("aria-label", label);
+  b.classList.toggle("on", on);
+}
+const paintSpeakers = () => document.querySelectorAll(".mbtn.speak").forEach(paintSpeaker);
+
+function stopReading() {
+  if (!reading) return;
+  const r = reading;
+  reading = null;
+  r.ac.abort();
+  r.audio.pause();
+  r.audio.removeAttribute("src");
+  paintSpeakers();
+}
+
+function speakable(md) {
+  return md
     .replace(/```[\s\S]*?```/g, " (code block) ")
     .replace(/`([^`]*)`/g, "$1")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
@@ -1227,33 +1259,70 @@ function readAloud(md, b, setIcon) {
     .replace(/[*_~|]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  if (!plain) return;
-  const spanish = (plain.match(/[áéíóúñ¿¡]|\b(el|la|los|las|que|para|con|una|está|pero|también)\b/gi) || []).length > plain.split(" ").length / 25;
-  const lang = spanish ? "es" : "en";
-  const voices = speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith(lang));
-  const voice = voices.find((v) => /premium|enhanced|siri/i.test(v.name)) ?? voices.find((v) => v.localService) ?? voices[0];
-  const parts = plain.match(/[^.!?;:]+[.!?;:]*\s*/g)?.reduce((out, s) => {
-    if (out.length && (out.at(-1) + s).length < 240) out[out.length - 1] += s;
-    else out.push(s);
-    return out;
-  }, []) ?? [plain];
-  reading = { button: b, setIcon };
-  setIcon(b, "stop");
-  b.title = "Stop reading";
-  parts.forEach((p, i) => {
-    const u = new SpeechSynthesisUtterance(p);
-    u.lang = spanish ? "es-ES" : "en-US";
-    if (voice) u.voice = voice;
-    if (i === parts.length - 1) {
-      u.onend = u.onerror = () => {
-        if (reading?.button !== b) return;
-        reading = null;
-        setIcon(b, "speak");
-        b.title = "Read aloud";
-      };
+}
+
+// Whole sentences per part: up to 200 characters in the first, 1500 in the others (the API takes
+// 4096). A longer sentence is cut between words.
+function speechParts(plain) {
+  const parts = [];
+  let cur = "";
+  for (const sentence of plain.split(/(?<=[.!?…])\s+/)) {
+    const max = parts.length ? 1500 : 200;
+    if (cur && cur.length + 1 + sentence.length > max) { parts.push(cur); cur = ""; }
+    cur = cur ? cur + " " + sentence : sentence;
+    while (cur.length > 1500) {
+      const cut = cur.lastIndexOf(" ", 1500);
+      const at = cut > 0 ? cut : 1500;
+      parts.push(cur.slice(0, at));
+      cur = cur.slice(at).trim();
     }
-    speechSynthesis.speak(u);
+  }
+  if (cur) parts.push(cur);
+  return parts;
+}
+
+async function readAloud(md) {
+  const same = reading?.md === md;
+  stopReading();
+  if (same) return;
+  const plain = speakable(md);
+  if (!plain) return;
+  const r = { md, ac: new AbortController(), audio: new Audio() };
+  reading = r;
+  paintSpeakers();
+  if (readError && $("status").textContent === readError) setStatus("");
+  const voice = chosenVoice();
+  const ask = async (part) => {
+    const res = await fetch("/speech", {
+      method: "POST",
+      headers: { "x-tether": "1", "content-type": "application/json" },
+      body: JSON.stringify({ text: part, ...(voice ? { voice } : {}) }),
+      signal: r.ac.signal,
+    });
+    if (!res.ok) await readApiResponse(res, "Could not read the reply aloud");
+    return URL.createObjectURL(await res.blob());
+  };
+  const play = (url) => new Promise((resolve, reject) => {
+    r.ac.signal.addEventListener("abort", resolve, { once: true });
+    r.audio.onended = resolve;
+    r.audio.onerror = () => reject(new Error("The audio did not play."));
+    r.audio.src = url;
+    r.audio.play().catch(reject);
   });
+  try {
+    const parts = speechParts(plain);
+    let next = ask(parts[0]);
+    for (let i = 0; i < parts.length && reading === r; i++) {
+      const url = await next;
+      next = i + 1 < parts.length ? ask(parts[i + 1]) : null;
+      next?.catch(() => {}); // its error shows when its turn comes
+      try { await play(url); } finally { URL.revokeObjectURL(url); }
+    }
+  } catch (e) {
+    if (reading === r && e?.name !== "AbortError") setStatus((readError = e?.message || String(e)), true);
+  } finally {
+    if (reading === r) { reading = null; paintSpeakers(); }
+  }
 }
 
 // --- quote a selection -----------------------------------------------------------------------------
@@ -2029,6 +2098,7 @@ function talk(target) {
   if (!t.cwd || (!target && $("talk").disabled)) return;
   vt = t;
   setStatus("");
+  stopReading(); // two voices at once cannot be followed
   startVoice(
     // VS Code tabs cannot use the microphone: there the daemon uses the Mac's own (macaudio.ts).
     { agent: t.agent, model: t.model, cwd: t.cwd, session_id: t.session_id ?? undefined, title: t.title, native: EMBED === "vscode" },
@@ -2234,21 +2304,19 @@ function settle(items) {
   updateWorking();
 }
 
-// A conversation worked on over several days shows when each day's first message was sent,
-// centered above it ("Tue, Dec 1, 1:28 PM"), as in the Endless chat: the first message when it was
-// not sent today, then each one sent on a later day than the message before it. A conversation
-// that lives within today shows none. A message with no time does not change the day; a message
-// sent from here that is not in the transcript yet was sent now.
+// When each day's first message was sent, centered above it ("Tue, Dec 1, 1:28 PM"), as in the
+// Endless chat: always on the first message, then on each one sent on a later day than the message
+// before it. A message with no time does not change the day; a message sent from here that is not
+// in the transcript yet was sent now.
 const dayOf = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 function stampDays() {
   for (const s of conv.querySelectorAll(":scope > .daystamp")) s.remove();
-  const today = dayOf(new Date());
   let previous;
   for (const n of conv.querySelectorAll(":scope > .msg-user")) {
     const at = n.dataset.ts ? new Date(n.dataset.ts) : n.classList.contains("pending") ? new Date() : null;
     if (!at || Number.isNaN(at.getTime())) continue;
     const day = dayOf(at);
-    if (previous === undefined ? day !== today : day !== previous) n.before(dayStamp(at));
+    if (day !== previous) n.before(dayStamp(at));
     previous = day;
   }
 }
@@ -2262,8 +2330,6 @@ function dayStamp(at) {
   t.title = at.toLocaleString();
   return t;
 }
-// A page left open past midnight: yesterday's first message gets its stamp when the page shows again.
-document.addEventListener("visibilitychange", () => { if (!document.hidden && current) stampDays(); });
 
 function newSession(cwd, push) {
   if (push) history.pushState(null, "", `/?cwd=${encodeURIComponent(cwd)}`);
@@ -2271,6 +2337,7 @@ function newSession(cwd, push) {
   es?.close(); es = null;
   current = null; sess = null; act = null; run = null; pending = [];
   resetQueue();
+  stopReading();
   closeFind();
   $("findBtn").hidden = true;
   newCwd = cwd;

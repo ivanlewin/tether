@@ -22,6 +22,7 @@ import { mcpPanel, mcpAct, McpError } from "./mcp.ts";
 import { rootOf, partsOf, conversationItems, conversationSelection, conversationState, sendInConversation, workingPart } from "./conversation.ts";
 import { CodexRpc } from "./codex-rpc.ts";
 import { commands, files, paths } from "./complete.ts";
+import { speech, SpeechError } from "./speech.ts";
 
 const WEB_DIR = fileURLToPath(new URL("../web/", import.meta.url));
 const TYPES: Record<string, string> = {
@@ -83,7 +84,7 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
   };
   if (req.method === "POST") {
     const action = url.pathname.match(/^\/sessions\/([0-9a-f-]{36})\/(interrupt|answer|queue)$/);
-    if (url.pathname !== "/run" && url.pathname !== "/attachments" && url.pathname !== "/mcp" && !action) return false;
+    if (url.pathname !== "/run" && url.pathname !== "/attachments" && url.pathname !== "/mcp" && url.pathname !== "/speech" && !action) return false;
     // The same rule as every other write: a header that a cross-site page cannot send.
     if (req.headers["x-tether"] !== "1") {
       send(403, { error: "forbidden" });
@@ -98,6 +99,26 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
         if (!["reconnect", "enable", "disable", "login", "reload"].includes(b.action)) throw new McpError("Unknown action.");
         send(200, await mcpAct(b.agent, b.cwd, typeof b.session === "string" ? b.session : undefined, b.action, typeof b.name === "string" ? b.name : undefined));
       })().catch((e) => send(e instanceof McpError ? 400 : 502, { error: "mcp", message: e instanceof Error ? e.message : String(e) }));
+      return true;
+    }
+    if (url.pathname === "/speech") {
+      // Read aloud: the audio streams to the page as OpenAI makes it.
+      const ac = new AbortController();
+      res.on("close", () => ac.abort());
+      void (async () => {
+        let raw = "";
+        for await (const chunk of req) raw += chunk;
+        const b = raw ? JSON.parse(raw) : {};
+        const audio = await speech(b.text, b.voice, ac.signal);
+        res.writeHead(200, { "content-type": "audio/mpeg", "cache-control": "no-store" });
+        for await (const chunk of audio) res.write(chunk);
+        res.end();
+      })().catch((e) => {
+        if (res.headersSent) return void res.destroy();
+        if (ac.signal.aborted) return;
+        const code = e instanceof SpeechError ? e.code : "upstream";
+        send(code === "bad_request" ? 400 : code === "no_key" ? 409 : 502, { error: "speech", message: e instanceof Error ? e.message : String(e) });
+      });
       return true;
     }
     if (url.pathname === "/attachments") {

@@ -1,6 +1,8 @@
 // Tether for VS Code: the sidebar over the daemon's index, and its session actions.
 // See ../../DESIGN.md.
 import * as vscode from "vscode";
+import { existsSync } from "node:fs";
+import { basename } from "node:path";
 import { SidebarProvider } from "./sidebar";
 import { UsageProvider } from "./usage";
 import { openApp, initApp, connectSidebar, pushAppSettings, setAppActions } from "./app";
@@ -34,6 +36,7 @@ export function activate(context: vscode.ExtensionContext) {
     archiveAll: "tether.archiveAll",
     moveAll: "tether.moveAll",
     trashAll: "tether.trashAll",
+    terminal: "tether.openTerminal",
   };
   setAppActions(async (m) => {
     const command = typeof m.act === "string" ? ACTS[m.act] : undefined;
@@ -88,6 +91,14 @@ export function activate(context: vscode.ExtensionContext) {
     // A new session starts in the Tether tab, in the folder of this window (or the group's folder).
     cmd("tether.newSession", () => openApp({ cwd: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath })),
     cmd("tether.newSessionHere", (arg) => openApp({ cwd: arg.path })),
+    // A VS Code terminal in a checkout's folder, or in a session's working directory.
+    cmd("tether.openTerminal", (arg) => {
+      const cwd = arg.path ?? sessionOf(arg)?.cwd;
+      if (!cwd) return;
+      if (!existsSync(cwd)) throw new Error(`The folder ${tilde(cwd)} does not exist.`);
+      const t = vscode.window.createTerminal({ cwd, name: basename(cwd) });
+      t.show();
+    }),
     // The web app in an editor tab (text, questions, voice, the handoff).
     cmd("tether.openApp", () => openApp()),
 
