@@ -573,6 +573,7 @@ function olderButton() {
     if (d.more) frag.appendChild(olderButton());
     for (const it of d.items) if (!nodes.has(it.id)) place(frag, render(it));
     b.replaceWith(frag);
+    stampDays();
     firstId = d.items[0]?.id ?? firstId;
     scroller.scrollTop += scroller.scrollHeight - h;
   };
@@ -629,6 +630,7 @@ const refreshAllSteps = () => conv.querySelectorAll(".steps").forEach(refreshSte
 function render(it) {
   const n = build(it);
   n.dataset.id = it.id;
+  if (it.ts) n.dataset.ts = it.ts;
   nodes.set(it.id, n);
   return n;
 }
@@ -2042,6 +2044,7 @@ function talk(target) {
         pending.push({ text: said.trim(), node: bubble });
         conv.appendChild(bubble);
         $("empty")?.remove();
+        stampDays();
         scroller.scrollTop = scroller.scrollHeight;
       },
       // A new session started by voice: open it when its page is on screen (keep the words), else
@@ -2168,6 +2171,7 @@ form.addEventListener("submit", async (e) => {
     pending.push({ text: msg, node: bubble });
     conv.appendChild(bubble);
     $("empty")?.remove();
+    stampDays();
     scroller.scrollTop = scroller.scrollHeight;
   };
   const hide = () => {
@@ -2226,8 +2230,40 @@ function settle(items) {
     if (i >= 0) { pending[i].node.remove(); pending.splice(i, 1); }
   }
   for (const p of pending) conv.appendChild(p.node);
+  stampDays();
   updateWorking();
 }
+
+// A conversation worked on over several days shows when each day's first message was sent,
+// centered above it ("Tue, Dec 1, 1:28 PM"), as in the Endless chat: the first message when it was
+// not sent today, then each one sent on a later day than the message before it. A conversation
+// that lives within today shows none. A message with no time does not change the day; a message
+// sent from here that is not in the transcript yet was sent now.
+const dayOf = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+function stampDays() {
+  for (const s of conv.querySelectorAll(":scope > .daystamp")) s.remove();
+  const today = dayOf(new Date());
+  let previous;
+  for (const n of conv.querySelectorAll(":scope > .msg-user")) {
+    const at = n.dataset.ts ? new Date(n.dataset.ts) : n.classList.contains("pending") ? new Date() : null;
+    if (!at || Number.isNaN(at.getTime())) continue;
+    const day = dayOf(at);
+    if (previous === undefined ? day !== today : day !== previous) n.before(dayStamp(at));
+    previous = day;
+  }
+}
+
+function dayStamp(at) {
+  const other = at.getFullYear() !== new Date().getFullYear();
+  const t = el("time", "daystamp", new Intl.DateTimeFormat("en-US", {
+    weekday: "short", month: "short", day: "numeric", ...(other ? { year: "numeric" } : {}), hour: "numeric", minute: "2-digit",
+  }).format(at));
+  t.dateTime = at.toISOString();
+  t.title = at.toLocaleString();
+  return t;
+}
+// A page left open past midnight: yesterday's first message gets its stamp when the page shows again.
+document.addEventListener("visibilitychange", () => { if (!document.hidden && current) stampDays(); });
 
 function newSession(cwd, push) {
   if (push) history.pushState(null, "", `/?cwd=${encodeURIComponent(cwd)}`);
