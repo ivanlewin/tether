@@ -1676,9 +1676,10 @@ document.addEventListener("paste", (e) => {
 });
 
 // --- completion ----------------------------------------------------------------------------------
-// As in Claude Code: "/" at the start for commands and skills, "@" for the files and folders of the
-// session's folder (Claude Code attaches the file), and "~/", "./" or "/…" for any path. The daemon
-// gives the lists (complete.ts).
+// As in Claude Code: "/" for commands and skills (at the start, or after a space or a line break
+// in the message), "@" for the files and folders of the session's folder (Claude Code attaches the
+// file), and "~/", "./" or "/…" for any path. Inside the message, "/abc" can also start a path: when
+// no command or skill matches, the menu lists paths. The daemon gives the lists (complete.ts).
 
 const acBox = $("ac");
 let ac = null; // { kind: "cmd" | "file" | "path", from, to, query, items, sel }
@@ -1692,8 +1693,8 @@ function acToken() {
   const at = text.selectionStart;
   if (at !== text.selectionEnd) return null;
   const before = text.value.slice(0, at);
-  let m = before.match(/^\/([^\s/]*)$/);
-  if (m) return { kind: "cmd", from: 0, to: at, query: m[1] };
+  let m = before.match(/(^|\s)\/([^\s/]*)$/);
+  if (m) return { kind: "cmd", from: at - m[2].length - 1, to: at, query: m[2] };
   m = before.match(/(^|\s)@([^\s@]*)$/);
   if (m) return { kind: "file", from: at - m[2].length - 1, to: at, query: m[2] };
   m = before.match(/(^|\s)(~\S*|\.\.?\/\S*|\/\S*)$/);
@@ -1744,6 +1745,11 @@ async function acLoad(t, cwd) {
         .map(([, c]) => ({ label: "/" + c.name, hint: c.hint, desc: c.description, group: q ? "Commands and skills" : GROUP[kind(c)], icon: c.builtin ? "cmd" : "skill", insert: "/" + c.name + " " }));
       // The agent's own command with a Tether command's name (Claude Code's /mcp is a terminal menu).
       items = [...own, ...items.filter((it) => !TETHER_COMMANDS.some((c) => it.label === "/" + c.name))];
+      // Inside the message and no command matches: the person may be typing a path ("/Users").
+      if (!items.length && t.from > 0 && t.query) {
+        const j = await (await fetch(`/complete/path?${new URLSearchParams({ cwd, p: "/" + t.query })}`)).json();
+        items = (j.entries || []).map((e) => ({ label: e.name + (e.dir ? "/" : ""), group: "/", icon: e.dir ? "dir" : "file", insert: "/" + e.name + (e.dir ? "/" : " "), more: e.dir }));
+      }
     } else if (t.kind === "file") {
       const j = await (await fetch(`/complete/files?${new URLSearchParams({ cwd, q: t.query })}`)).json();
       items = (j.files || []).filter((f) => f.path !== t.query).map((f) => ({ label: f.path, group: "Files in " + home(cwd), icon: f.dir ? "dir" : "file", insert: "@" + f.path + (f.dir ? "" : " "), more: f.dir }));
