@@ -75,7 +75,9 @@ function add(c: Cache, line: string) {
     r = codexRecord(r, `codex:${c.order.length}`, c.order.at(-1) ?? null);
     if (!r) return;
   }
-  if (typeof r.uuid !== "string" || r.isSidechain) return;
+  // A subagent's own file (subagents.ts) is all sidechain; in a session file a sidechain is not
+  // the conversation.
+  if (typeof r.uuid !== "string" || (r.isSidechain && !c.path.includes("/subagents/"))) return;
   const keep = r.type === "user" || r.type === "assistant" || r.type === "system";
   if (!c.recs.has(r.uuid)) c.order.push(r.uuid);
   c.recs.set(r.uuid, {

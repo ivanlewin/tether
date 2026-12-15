@@ -23,6 +23,7 @@ import { rootOf, partsOf, conversationItems, conversationSelection, conversation
 import { CodexRpc } from "./codex-rpc.ts";
 import { commands, files, paths } from "./complete.ts";
 import { speech, SpeechError } from "./speech.ts";
+import { subagentOf } from "./subagents.ts";
 import { transcribe, startMacDictation, stopMacDictation, cancelMacDictation, DictateError, MAX_AUDIO } from "./dictate.ts";
 
 const WEB_DIR = fileURLToPath(new URL("../web/", import.meta.url));
@@ -270,6 +271,16 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
       res.writeHead(200, { "content-type": img.mime, "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff" });
       res.end(img.data);
     }
+    return true;
+  }
+
+  // The steps of a subagent that an Agent call of the session started (subagents.ts).
+  const sa = url.pathname.match(/^\/sessions\/([0-9a-f-]{36})\/subagent\/([A-Za-z0-9_-]{1,100})$/);
+  if (sa) {
+    const s = session(db, sa[1]);
+    const sub = s && existsSync(s.path) ? subagentOf(s.path, sa[2]) : null;
+    if (!sub) send(404, { error: "not_found" });
+    else send(200, sub);
     return true;
   }
 

@@ -32,7 +32,10 @@ const home = (p) => (p || "").replace(/^\/Users\/[^/]+/, "~");
 
 // --- sidebar -------------------------------------------------------------------------------------
 
-const SHOWN = 5;
+// A checkout's list shows the conversations with activity in the last 7 days (and the open and the
+// running ones); the older ones are under "Show N older".
+const RECENT_MS = 7 * 24 * 60 * 60 * 1000;
+const recentSession = (x) => Date.now() - Date.parse(x.updated_at) <= RECENT_MS || x.id === current || live.has(x.id);
 let data = { groups: [], archived: [] };
 let live = new Map(); // session id → { status, entrypoint }
 let dict = null; // the dictation that records or transcribes now (see "dictation")
@@ -388,12 +391,18 @@ function renderGroups() {
         renderGroups();
       };
       const items = el("div", "items");
-      const all = expanded.has(skey) || searching ? s.sessions : s.sessions.slice(0, SHOWN);
+      const all = expanded.has(skey) || searching ? s.sessions : s.sessions.filter(recentSession);
       for (const x of all) items.appendChild(sessionRow(x));
-      if (all.length < s.sessions.length) {
-        const more = el("button", "more", `Show ${s.sessions.length - all.length} more`);
+      const older = s.sessions.length - all.length;
+      if (older) {
+        const more = el("button", "more", `Show ${older} older`);
+        more.title = "Conversations with no activity in the last 7 days";
         more.onclick = () => { expanded.add(skey); renderGroups(); };
         items.appendChild(more);
+      } else if (expanded.has(skey) && !searching && !s.sessions.every(recentSession)) {
+        const less = el("button", "more", "Show less");
+        less.onclick = () => { expanded.delete(skey); renderGroups(); };
+        items.appendChild(less);
       }
       groupMenu(sh, { subKey: s.key, path: s.path, deleted: !s.exists });
       sb.append(sh, items);
@@ -732,6 +741,7 @@ function fill(det, it) {
   if (it.kind === "thinking") body.appendChild(el("div", "think", it.text));
   else {
     body.append(...toolInput(it));
+    if ((it.name === "Agent" || it.name === "Task") && it.tool_id) body.appendChild(subagentSteps(it));
     const r = it.result;
     if (r) {
       body.appendChild(el("div", "label", r.error ? "Error" : "Result"));
@@ -742,6 +752,68 @@ function fill(det, it) {
     } else body.appendChild(el("div", "cut", "Running…"));
   }
   det.appendChild(body);
+}
+
+// The steps of a subagent (an Agent call), from its own transcript (the daemon's subagents.ts):
+// built when the Agent step is opened, and loaded again every few seconds while the subagent works
+// and its step is open. Its steps open like the others; an Agent step among them shows its own
+// subagent. The first message is the prompt, which the Agent step already shows.
+function subagentSteps(it) {
+  const box = el("div", "subagent");
+  const list = el("div", "slist");
+  const note = el("div", "cut", "Loading the subagent's steps…");
+  box.append(el("div", "label", "Subagent"), list, note);
+  const sid = it.sid || current;
+  const shown = new Map(); // item id → { node, key }
+  let first = true;
+  const again = () => setTimeout(load, 2500);
+  const load = async () => {
+    if (!first && !box.isConnected) return; // the step was drawn again: its new box loads
+    if (!first && box.closest("details:not([open])")) return again(); // closed: no need to load now
+    first = false;
+    let d;
+    try {
+      const r = await fetch(`/sessions/${sid}/subagent/${encodeURIComponent(it.tool_id)}`);
+      if (r.status === 404) {
+        note.textContent = it.result ? "Claude Code did not save this subagent's steps." : "The subagent has not started yet.";
+        if (!it.result) again();
+        return;
+      }
+      d = await readApiResponse(r, "Could not load the subagent's steps");
+    } catch (e) {
+      note.textContent = e?.message || String(e);
+      return;
+    }
+    d.items.forEach((x, i) => {
+      if (i === 0 && x.kind === "user") return;
+      const key = JSON.stringify(x);
+      const had = shown.get(x.id);
+      if (had?.key === key) return;
+      const node = subagentStep({ ...x, sid });
+      if (had) {
+        if (had.node.open) { node.open = true; fill(node, { ...x, sid }); }
+        had.node.replaceWith(node);
+      } else list.appendChild(node);
+      shown.set(x.id, { node, key });
+    });
+    if (d.finished) note.remove();
+    else {
+      note.textContent = "Working…";
+      again();
+    }
+  };
+  load();
+  return box;
+}
+
+function subagentStep(x) {
+  if (x.kind === "assistant") {
+    const d = el("div", "subtext");
+    d.appendChild(markdown(x.text));
+    return d;
+  }
+  if (x.kind === "user") return el("div", "subtext note", x.text);
+  return build(x);
 }
 
 function toolName(name) {
@@ -792,6 +864,10 @@ function toolInput(it) {
     }
     case "Read":
       out.push(el("div", "label", home(i.file_path) + (i.offset ? `  from line ${i.offset}` : "") + (i.limit ? `, ${i.limit} lines` : "")));
+      break;
+    case "Agent": case "Task":
+      // The prompt as written (with its line breaks), not as JSON.
+      out.push(el("div", "label", ["Prompt", i.subagent_type, i.model].filter(Boolean).join(" · ")), code(String(i.prompt ?? "")));
       break;
     case "TodoWrite": {
       const ul = el("ul", "md");
