@@ -23,6 +23,7 @@ import { rootOf, partsOf, conversationItems, conversationSelection, conversation
 import { CodexRpc } from "./codex-rpc.ts";
 import { commands, files, paths } from "./complete.ts";
 import { speech, SpeechError } from "./speech.ts";
+import { transcribe, startMacDictation, stopMacDictation, cancelMacDictation, DictateError, MAX_AUDIO } from "./dictate.ts";
 
 const WEB_DIR = fileURLToPath(new URL("../web/", import.meta.url));
 const TYPES: Record<string, string> = {
@@ -84,7 +85,7 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
   };
   if (req.method === "POST") {
     const action = url.pathname.match(/^\/sessions\/([0-9a-f-]{36})\/(interrupt|answer|queue)$/);
-    if (url.pathname !== "/run" && url.pathname !== "/attachments" && url.pathname !== "/mcp" && url.pathname !== "/speech" && !action) return false;
+    if (url.pathname !== "/run" && url.pathname !== "/attachments" && url.pathname !== "/mcp" && url.pathname !== "/speech" && url.pathname !== "/transcribe" && !url.pathname.startsWith("/dictation/") && !action) return false;
     // The same rule as every other write: a header that a cross-site page cannot send.
     if (req.headers["x-tether"] !== "1") {
       send(403, { error: "forbidden" });
@@ -99,6 +100,43 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
         if (!["reconnect", "enable", "disable", "login", "reload"].includes(b.action)) throw new McpError("Unknown action.");
         send(200, await mcpAct(b.agent, b.cwd, typeof b.session === "string" ? b.session : undefined, b.action, typeof b.name === "string" ? b.name : undefined));
       })().catch((e) => send(e instanceof McpError ? 400 : 502, { error: "mcp", message: e instanceof Error ? e.message : String(e) }));
+      return true;
+    }
+    // Dictation: the words of a recording, for the message box (dictate.ts).
+    const dictateFailed = (e: unknown) => {
+      const code = e instanceof DictateError ? e.code : "upstream";
+      send(code === "bad_request" ? 400 : code === "no_key" ? 409 : code === "mic" ? 503 : 502, { error: "dictation", message: e instanceof Error ? e.message : String(e) });
+    };
+    if (url.pathname === "/transcribe") {
+      void (async () => {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size > MAX_AUDIO) throw new DictateError("bad_request", "The recording is too long.");
+          chunks.push(chunk);
+        }
+        send(200, { text: await transcribe(Buffer.concat(chunks), String(req.headers["content-type"] ?? "audio/webm")) });
+      })().catch(dictateFailed);
+      return true;
+    }
+    if (url.pathname === "/dictation/start") {
+      req.resume();
+      void startMacDictation().then(() => send(200, { ok: true }), dictateFailed);
+      return true;
+    }
+    if (url.pathname === "/dictation/stop") {
+      req.resume();
+      if (url.searchParams.get("cancel") === "1") {
+        cancelMacDictation();
+        send(200, { ok: true });
+        return true;
+      }
+      void stopMacDictation().then((text) => send(200, { text }), dictateFailed);
+      return true;
+    }
+    if (url.pathname.startsWith("/dictation/")) {
+      send(404, { error: "not_found" });
       return true;
     }
     if (url.pathname === "/speech") {

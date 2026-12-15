@@ -72,6 +72,7 @@ button { font: inherit; color: inherit; }
 /* Sort and filter: a small menu under its button. */
 .side-top { position: relative; }
 .side-acts { display: flex; align-items: center; gap: 2px; }
+#refresh.busy svg { animation: spin 0.8s linear infinite; }
 .icon[aria-expanded=true] { background: var(--hover); color: var(--fg); }
 /* Under the sidebar's header, as wide as the sidebar allows. */
 .menu { position: absolute; top: 46px; right: 12px; z-index: 20; min-width: 200px; max-width: calc(100% - 24px); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 5px; box-shadow: 0 8px 24px rgba(0,0,0,0.12); display: grid; }
@@ -176,6 +177,8 @@ button { font: inherit; color: inherit; }
 .round.talk:hover { background: var(--sunk); color: var(--fg); }
 .round.talk[aria-pressed=true] { background: var(--accent); color: #fff; }
 .round.talk:disabled { color: var(--faint); background: none; cursor: default; }
+.round.dictate[data-state=rec] { background: #e5484d; color: #fff; animation: pulse 1.6s ease-in-out infinite; }
+.round.dictate[data-state=work] svg { animation: pulse 0.9s ease-in-out infinite; }
 
 /* Voice mode: the strip over the composer while the conversation is on. */
 .voice { display: flex; align-items: center; gap: 12px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; }

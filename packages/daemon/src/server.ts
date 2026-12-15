@@ -125,6 +125,9 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
           talk.end("The person ended the conversation.");
           return send(200, { ok: true });
         }
+        // The Refresh button in the session list: scan every session file now, not at the next
+        // change or the five-minute rescan.
+        if (url.pathname === "/reindex") return send(200, indexAll(db));
         if (url.pathname === "/archive") {
           const ids = Array.isArray(body.ids) ? body.ids.filter((x: unknown) => typeof x === "string") : [];
           if (!ids.length || typeof body.archived !== "boolean") return send(400, { error: "bad_request" });

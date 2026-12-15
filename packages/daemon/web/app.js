@@ -35,6 +35,7 @@ const home = (p) => (p || "").replace(/^\/Users\/[^/]+/, "~");
 const SHOWN = 5;
 let data = { groups: [], archived: [] };
 let live = new Map(); // session id → { status, entrypoint }
+let dict = null; // the dictation that records or transcribes now (see "dictation")
 let query = "";
 const closed = new Set(); // keys of closed groups and subgroups
 const expanded = new Set(); // subgroups that show all their sessions
@@ -190,6 +191,23 @@ async function loadLive() {
     if (changed) renderGroups();
   } catch {}
 }
+
+// Refresh (the button at the top of the list): the daemon scans every session file again, then the
+// list and the running sessions load again. The icon turns while it works.
+const refreshBtn = $("refresh");
+refreshBtn.onclick = async () => {
+  if (refreshBtn.classList.contains("busy")) return;
+  refreshBtn.classList.add("busy");
+  try {
+    const r = await fetch("/reindex", { method: "POST", headers: { "x-tether": "1" } });
+    if (!r.ok) await readApiResponse(r, "Could not refresh the sessions");
+    await Promise.all([loadGroups(), loadLive()]);
+  } catch (e) {
+    setStatus(e?.message || String(e), true);
+  } finally {
+    refreshBtn.classList.remove("busy");
+  }
+};
 
 // Sort and filter (the button at the top of the list), kept in this browser. Folders that no
 // longer exist (merged worktrees) are hidden unless the person shows them, or searches.
@@ -475,6 +493,7 @@ function open(id, push, replace) {
   sess = null; act = null; run = null; pending = [];
   resetQueue();
   stopReading();
+  stopDictation(true); // its words would go to the other session's message box
   renderGroups();
   es?.close();
   nodes.clear();
@@ -1057,6 +1076,7 @@ function compose() {
   talk.setAttribute("aria-pressed", String(voiceOn()));
   talk.disabled = !voiceOn() && (!!held || !(newCwd || sess?.cwd || startedIn));
   talk.title = voiceOn() ? "End the voice" : "Talk (voice mode)";
+  paintDictate();
   if (!held && !$("status").classList.contains("error")) setStatus(run?.asks?.length ? `${agentName()} waits for your answer.` : "");
   updateWorking();
   if (run?.error && !change && !$("status").classList.contains("error")) setStatus(run.error, true);
@@ -2099,6 +2119,7 @@ function talk(target) {
   vt = t;
   setStatus("");
   stopReading(); // two voices at once cannot be followed
+  stopDictation(true); // and the Mac has one microphone for both
   startVoice(
     // VS Code tabs cannot use the microphone: there the daemon uses the Mac's own (macaudio.ts).
     { agent: t.agent, model: t.model, cwd: t.cwd, session_id: t.session_id ?? undefined, title: t.title, native: EMBED === "vscode" },
@@ -2136,6 +2157,117 @@ function talk(target) {
   );
 }
 $("talk").onclick = () => talk();
+
+// --- dictation -----------------------------------------------------------------------------------
+// The microphone button: speech to text only (the daemon's dictate.ts, an OpenAI transcription
+// model). A click starts to record; a second click stops, and the words go into the message box at
+// the cursor. Nothing is sent. Esc while it records cancels. The VS Code tab cannot use the
+// microphone, so there the daemon records with the Mac's.
+const MAX_DICTATION_MS = 8 * 60 * 1000;
+
+function paintDictate() {
+  const b = $("dictate");
+  const st = dict?.state ?? "";
+  b.dataset.state = st;
+  b.setAttribute("aria-pressed", String(st === "rec"));
+  b.title = st === "rec" ? "Stop and put the text in the message box (Esc cancels)" : st === "work" ? "Transcribing…" : "Dictate (speech to text)";
+  b.setAttribute("aria-label", b.title);
+  b.disabled = st === "work" || (!st && voiceOn());
+}
+
+async function dictPost(path, body, type) {
+  const r = await fetch(path, { method: "POST", headers: { "x-tether": "1", ...(type ? { "content-type": type } : {}) }, body });
+  return readApiResponse(r, "Dictation failed");
+}
+
+function startDictation() {
+  const d = { state: "rec", native: EMBED === "vscode" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder !== "function", failed: false };
+  dict = d;
+  paintDictate();
+  if ($("status").classList.contains("error")) setStatus("");
+  d.started = (async () => {
+    try {
+      if (d.native) await dictPost("/dictation/start");
+      else {
+        d.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        d.chunks = [];
+        d.rec = new MediaRecorder(d.stream);
+        d.rec.ondataavailable = (e) => e.data.size && d.chunks.push(e.data);
+        d.rec.start();
+      }
+      d.timer = setTimeout(() => dict === d && stopDictation(), MAX_DICTATION_MS);
+    } catch (e) {
+      d.failed = true;
+      d.stream?.getTracks().forEach((t) => t.stop());
+      if (dict === d) {
+        dict = null;
+        paintDictate();
+        setStatus(e?.name === "NotAllowedError" ? "The browser did not give the page the microphone." : e?.message || String(e), true);
+      }
+    }
+  })();
+}
+
+async function stopDictation(cancel = false) {
+  const d = dict;
+  if (!d || d.state !== "rec") return;
+  clearTimeout(d.timer);
+  const release = () => d.stream?.getTracks().forEach((t) => t.stop());
+  if (cancel) {
+    dict = null;
+    paintDictate();
+    await d.started;
+    if (d.failed) return;
+    if (d.native) fetch("/dictation/stop?cancel=1", { method: "POST", headers: { "x-tether": "1" } }).catch(() => {});
+    else { if (d.rec.state !== "inactive") d.rec.stop(); release(); }
+    return;
+  }
+  d.state = "work";
+  paintDictate();
+  try {
+    await d.started;
+    if (d.failed) return;
+    let j;
+    if (d.native) j = await dictPost("/dictation/stop");
+    else {
+      const blob = await new Promise((resolve) => {
+        d.rec.onstop = () => resolve(new Blob(d.chunks, { type: d.rec.mimeType || "audio/webm" }));
+        d.rec.stop();
+      });
+      release();
+      j = await dictPost("/transcribe", blob, blob.type || "audio/webm");
+    }
+    if (dict !== d) return; // the person moved on (another session, voice mode)
+    if (j.text) insertWords(j.text);
+    else setStatus("No words were heard.", true);
+  } catch (e) {
+    release();
+    if (dict === d) setStatus(e?.message || String(e), true);
+  } finally {
+    if (dict === d) { dict = null; paintDictate(); }
+  }
+}
+
+// The words at the cursor, with a space on each side where they touch other words.
+function insertWords(words) {
+  const v = text.value;
+  const a = text.selectionStart ?? v.length, b = text.selectionEnd ?? a;
+  const before = v.slice(0, a), after = v.slice(b);
+  const add = (before && !/\s$/.test(before) ? " " : "") + words + (after && !/^\s/.test(after) ? " " : "");
+  text.value = before + add + after;
+  text.focus();
+  text.setSelectionRange(a + add.length, a + add.length);
+  text.dispatchEvent(new Event("input"));
+}
+
+$("dictate").onclick = () => (dict ? stopDictation() : startDictation());
+// Capture: Esc also stops the agent, and here it only cancels the recording.
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || dict?.state !== "rec") return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  stopDictation(true);
+}, true);
 
 // The voice picker. A change during a conversation restarts the voice with the new one; the
 // session with Claude Code goes on as it is.
@@ -2338,6 +2470,7 @@ function newSession(cwd, push) {
   current = null; sess = null; act = null; run = null; pending = [];
   resetQueue();
   stopReading();
+  stopDictation(true);
   closeFind();
   $("findBtn").hidden = true;
   newCwd = cwd;
