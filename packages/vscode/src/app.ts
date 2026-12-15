@@ -61,6 +61,8 @@ export function openApp(target: { session?: string; cwd?: string } = {}) {
     // A link in the page.
     if (m?.type === "open" && typeof m.url === "string" && /^https?:\/\//.test(m.url)) void vscode.env.openExternal(vscode.Uri.parse(m.url));
     if (m?.type === "ready") void pushAppSettings();
+    // Paste in the page's right-click menu, when the frame may not read the clipboard itself.
+    if (m?.type === "clipboard") void vscode.env.clipboard.readText().then((text) => panel?.webview.postMessage({ type: "clipboard", text }));
     if (m?.type === "settings") void bridge?.set(m);
     if (m?.type === "act") {
       void bridge
@@ -100,7 +102,7 @@ function html(webview: vscode.Webview, src: string): string {
         window.dispatchEvent(new KeyboardEvent("keyup", { key: k.key, code: k.code, keyCode: k.keyCode, shiftKey: k.shiftKey, altKey: k.altKey, ctrlKey: k.ctrlKey, metaKey: k.metaKey, bubbles: true, cancelable: true }));
       } else vscode.postMessage(e.data);
     } else if (e.data?.type === "navigate") app.src = e.data.src;
-    else if (e.data?.type === "sidebar" || e.data?.type === "changed") app.contentWindow.postMessage(e.data, ${JSON.stringify(origin)});
+    else if (e.data?.type === "sidebar" || e.data?.type === "changed" || e.data?.type === "clipboard") app.contentWindow.postMessage(e.data, ${JSON.stringify(origin)});
     else if (e.data?.type === "focus") focusPage();
   });
 </script>

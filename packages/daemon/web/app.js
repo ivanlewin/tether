@@ -1490,6 +1490,83 @@ quoteBtn.onclick = () => {
   text.dispatchEvent(new Event("input")); // the box grows, and the draft is saved
 };
 
+// --- right click (the VS Code tab) ------------------------------------------------------------------
+// VS Code gives a webview's own document a Cut, Copy and Paste menu, but not a page in its frame,
+// like this one: a right click here showed nothing. So the page shows its own menu. Paste reads the
+// clipboard itself, or through the extension when the frame may not (vscode/src/app.ts).
+let clipAsk = null; // the extension's answer to "clipboard"
+if (EMBED === "vscode") addEventListener("message", (e) => {
+  if (e.source === parent && e.data?.type === "clipboard") { clipAsk?.(String(e.data.text ?? "")); clipAsk = null; }
+});
+async function clipboardText() {
+  try {
+    return await navigator.clipboard.readText();
+  } catch {
+    return new Promise((resolve) => {
+      clipAsk = resolve;
+      parent.postMessage({ type: "clipboard" }, "*");
+      setTimeout(() => { if (clipAsk === resolve) { clipAsk = null; resolve(""); } }, 2000);
+    });
+  }
+}
+
+if (EMBED === "vscode") document.addEventListener("contextmenu", (e) => {
+  if (e.defaultPrevented) return; // a session or a group has its own menu
+  const t = e.target instanceof Element ? e.target : e.target.parentElement;
+  const field = t?.closest("input, textarea, [contenteditable=true]");
+  // The message box is a rich editor with a textarea's API (editor.js): its own offsets survive
+  // its redraws, DOM ranges do not.
+  const isInput = field && (field.tagName === "INPUT" || field.tagName === "TEXTAREA" || field === text);
+  const editable = !!field && !field.disabled && !field.readOnly && (field.isContentEditable || field.tagName === "TEXTAREA" || /^(text|search|url|email|)$/.test(field.type));
+  const sel = getSelection();
+  // Pressing a menu item moves the focus and the selection: each item puts them back first.
+  const saved = isInput ? [field.selectionStart ?? 0, field.selectionEnd ?? 0] : sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
+  const hasSel = isInput ? saved[0] !== saved[1] : !!saved && !saved.collapsed && !!sel.toString().trim();
+  const restore = () => {
+    if (isInput) { field.focus(); field.setSelectionRange(saved[0], saved[1]); return; }
+    field?.focus();
+    if (saved) { sel.removeAllRanges(); sel.addRange(saved); }
+  };
+  const selected = () => (isInput ? field.value.slice(saved[0], saved[1]) : String(sel));
+  // Puts words in place of the selection, the way the page's other changes to a field do.
+  const replace = (words) => {
+    const v = field.value;
+    field.value = v.slice(0, saved[0]) + words + v.slice(saved[1]);
+    field.focus();
+    field.setSelectionRange(saved[0] + words.length, saved[0] + words.length);
+    field.dispatchEvent(new Event("input", { bubbles: true })); // the box grows, the draft is saved
+  };
+  const link = t?.closest("a[href]");
+  if (!field && !hasSel && !link && !conv.contains(t)) return; // nothing to offer here
+  const items = [];
+  if (editable && hasSel) items.push({ label: "Cut", run: async () => {
+    if (isInput) { if (await copyText(selected())) replace(""); return; }
+    restore();
+    document.execCommand("cut");
+  } });
+  if (hasSel) items.push({ label: "Copy", run: () => { restore(); if (!document.execCommand("copy")) copyText(selected()); } });
+  if (editable) items.push({ label: "Paste", run: async () => {
+    const p = await clipboardText();
+    if (!p) return;
+    if (isInput) return replace(p);
+    restore();
+    document.execCommand("insertText", false, p);
+  } });
+  if (hasSel && !field && saved && conv.contains(saved.commonAncestorContainer)) items.push({ label: "Ask Claude", run: () => { restore(); quoteBtn.onclick(); } });
+  if (link && /^https?:/.test(link.href)) items.push(null, { label: "Open link", run: () => parent.postMessage({ type: "open", url: link.href }, "*") }, { label: "Copy link", run: () => copyText(link.href) });
+  items.push(null, { label: "Select all", run: () => {
+    if (isInput) { field.focus(); field.setSelectionRange(0, field.value.length); return; }
+    if (field) { field.focus(); document.execCommand("selectAll"); return; }
+    const r = document.createRange();
+    r.selectNodeContents(conv);
+    sel.removeAllRanges();
+    sel.addRange(r);
+  } });
+  const clean = items.filter((x, i, a) => x || (i > 0 && i < a.length - 1 && a[i - 1]));
+  e.preventDefault();
+  popMenu(clean, null, e.clientX, e.clientY);
+});
+
 // --- drafts --------------------------------------------------------------------------------------
 // What is in the message box and not sent stays in this browser, one draft per session (and one
 // per folder for a new session), so a closed window or a reload does not lose it. Sending clears it.
