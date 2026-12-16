@@ -7,7 +7,7 @@
 // joined view of a conversation read it like any Claude Code session. See DESIGN.md, "Antigravity".
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, lstatSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Ask, ClaudeOptions } from "./claude.ts";
@@ -42,12 +42,43 @@ export function agyCommandsSeen(cwd: string) {
   return commandsSeen.get(cwd) ?? lastCommands;
 }
 
+// `agy usage` and `agy models` start every MCP server in ~/.gemini/config/mcp_config.json, and agy
+// has no option to stop that. A server that needs a sign-in (mcp-remote with no token) then opens a
+// sign-in page in the browser at each call, and stays behind when agy ends. So these short calls get
+// a HOME of their own: links to each item of the real one (Library keeps the sign-in in the
+// Keychain), but in .gemini/config an MCP configuration with no servers.
+let quietHome: string | null = null;
+export function agyQuietEnv(): NodeJS.ProcessEnv {
+  try {
+    quietHome ??= makeQuietHome();
+    return { ...process.env, HOME: quietHome };
+  } catch {
+    return process.env;
+  }
+}
+
+function makeQuietHome(): string {
+  const home = homedir();
+  const gemini = process.env.TETHER_AGY_HOME ?? join(home, ".gemini");
+  const root = join(dirname(process.env.TETHER_DB ?? DEFAULT_DB_PATH), "agy-home");
+  const mirror = (from: string, to: string, skip: string) => {
+    mkdirSync(to, { recursive: true });
+    for (const name of readdirSync(to)) if (lstatSync(join(to, name)).isSymbolicLink()) unlinkSync(join(to, name));
+    if (existsSync(from)) for (const name of readdirSync(from)) if (name !== skip) symlinkSync(join(from, name), join(to, name));
+  };
+  mirror(home, root, ".gemini");
+  mirror(gemini, join(root, ".gemini"), "config");
+  mirror(join(gemini, "config"), join(root, ".gemini", "config"), "mcp_config.json");
+  writeFileSync(join(root, ".gemini", "config", "mcp_config.json"), '{"mcpServers":{}}\n');
+  return root;
+}
+
 // The models of the person's plan (`agy models`: "id<TAB>name" per line).
 let modelCache: { at: number; list: Promise<{ id: string; name: string }[]> } | null = null;
 export function agyModels(): Promise<{ id: string; name: string }[]> {
   if (modelCache && Date.now() - modelCache.at < 5 * 60_000) return modelCache.list;
   const list = new Promise<{ id: string; name: string }[]>((ok, fail) => {
-    const p = spawn(AGY_BIN(), ["models"], { stdio: ["ignore", "pipe", "pipe"] });
+    const p = spawn(AGY_BIN(), ["models"], { stdio: ["ignore", "pipe", "pipe"], env: agyQuietEnv() });
     let out = "";
     p.stdout.on("data", (d) => (out += d));
     p.on("error", (e) => fail(new Error(`Cannot start Antigravity (${AGY_BIN()}): ${e.message}`)));

@@ -6,7 +6,7 @@
 // - Codex: `codex app-server` over JSON-RPC, account/rateLimits/read. Codex handles its own login.
 // - Antigravity: `agy usage --json` (Gemini 4 models; a 5-hour and a weekly limit per model group).
 import { execFile, spawn } from "node:child_process";
-import { AGY_BIN } from "./agy.ts";
+import { AGY_BIN, agyQuietEnv } from "./agy.ts";
 import { tmpdir, userInfo } from "node:os";
 
 type Provider = "claude" | "codex" | "agy";
@@ -242,7 +242,7 @@ function clamp(n: number): number {
 // 5-hour bucket with the part that remains. Gemini always; another group only when it was used.
 function fetchAgy(): Promise<ProviderUsage> {
   return new Promise((resolve, reject) => {
-    execFile(AGY_BIN(), ["usage", "--json"], { timeout: TIMEOUT_MS }, (err, stdout) => {
+    execFile(AGY_BIN(), ["usage", "--json"], { timeout: TIMEOUT_MS, env: agyQuietEnv() }, (err, stdout) => {
       if (err) return reject(new UsageError((err as NodeJS.ErrnoException).code === "ENOENT" ? "Antigravity is not installed." : "Run agy once and sign in to see its usage."));
       let data: any;
       try {
