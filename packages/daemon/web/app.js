@@ -715,6 +715,7 @@ function build(it) {
     }
     case "tool":
       if (it.name === "AskUserQuestion" && Array.isArray(it.input?.questions)) return questionRecord(it);
+      if (it.name === "Agent" || it.name === "Task") return agentCard(it);
       if (it.name === "ExitPlanMode" && typeof it.input?.plan === "string") {
         const d = el("div", "plan");
         d.append(el("div", "label", it.result?.error ? "Plan (not accepted)" : "Plan"), markdown(it.input.plan));
@@ -734,6 +735,19 @@ function build(it) {
   return el("div");
 }
 
+// A subagent (an Agent call) shows on its own, not folded among the steps: its task, its kind and
+// its state. Open, it shows the prompt, the subagent's steps (subagentSteps) and its report.
+function agentCard(it) {
+  const i = it.input || {};
+  const det = el("details", "agent" + (!it.result ? " pending" : it.result.error ? " err" : ""));
+  const sum = el("summary");
+  const state = !it.result ? "Working…" : it.result.error ? "Failed" : i.run_in_background ? "In the background" : "Done";
+  sum.append(el("span", "chev"), el("span", "name", "Subagent"), el("span", "what", i.description || toolLine(it) || ""), el("span", "kind", [i.subagent_type, i.model].filter(Boolean).join(" · ")), el("span", "state", state));
+  det.appendChild(sum);
+  det.addEventListener("toggle", () => { if (det.open) fill(det, it); });
+  return det;
+}
+
 // The details of a tool call or a thought, built when it is opened.
 function fill(det, it) {
   if (det.querySelector(".body")) return;
@@ -745,7 +759,8 @@ function fill(det, it) {
     const r = it.result;
     if (r) {
       body.appendChild(el("div", "label", r.error ? "Error" : "Result"));
-      if (r.text) body.appendChild(codeBlock(r.text));
+      const agent = it.name === "Agent" || it.name === "Task";
+      if (r.text) body.appendChild(agent && !r.error ? markBox(r.text) : codeBlock(r.text));
       if (r.images) body.appendChild(el("div", "cut", `${r.images} image${r.images > 1 ? "s" : ""}`));
       if (!r.text && !r.images) body.appendChild(el("div", "cut", "(no output)"));
       if (r.truncated) body.appendChild(el("div", "cut", "The result is cut here."));
@@ -753,6 +768,12 @@ function fill(det, it) {
   }
   det.appendChild(body);
 }
+
+const markBox = (text) => {
+  const d = el("div", "mdbox");
+  d.appendChild(markdown(text));
+  return d;
+};
 
 // The steps of a subagent (an Agent call), from its own transcript (the daemon's subagents.ts):
 // built when the Agent step is opened, and loaded again every few seconds while the subagent works
@@ -762,7 +783,7 @@ function subagentSteps(it) {
   const box = el("div", "subagent");
   const list = el("div", "slist");
   const note = el("div", "cut", "Loading the subagent's steps…");
-  box.append(el("div", "label", "Subagent"), list, note);
+  box.append(el("div", "label", "Steps"), list, note);
   const sid = it.sid || current;
   const shown = new Map(); // item id → { node, key }
   let first = true;
@@ -796,6 +817,9 @@ function subagentSteps(it) {
       } else list.appendChild(node);
       shown.set(x.id, { node, key });
     });
+    // A background subagent's card says "Done" once it is (its Agent call ended at once).
+    const card = box.closest("details.agent");
+    if (card && !it.result?.error) card.querySelector(":scope > summary .state").textContent = d.finished ? "Done" : "Working…";
     if (d.finished) note.remove();
     else {
       note.textContent = "Working…";
@@ -866,8 +890,8 @@ function toolInput(it) {
       out.push(el("div", "label", home(i.file_path) + (i.offset ? `  from line ${i.offset}` : "") + (i.limit ? `, ${i.limit} lines` : "")));
       break;
     case "Agent": case "Task":
-      // The prompt as written (with its line breaks), not as JSON.
-      out.push(el("div", "label", ["Prompt", i.subagent_type, i.model].filter(Boolean).join(" · ")), code(String(i.prompt ?? "")));
+      // The prompt as the subagent reads it: Markdown, in a box that scrolls when it is long.
+      out.push(el("div", "label", "Prompt"), markBox(String(i.prompt ?? "")));
       break;
     case "TodoWrite": {
       const ul = el("ul", "md");
@@ -1225,7 +1249,7 @@ if (EMBED === "vscode") addEventListener("message", (e) => {
 
 // Copy from the conversation: the same text, without the extra line breaks that each block adds,
 // and without what is folded (the browser copies the text of a closed steps block or step too).
-const FOLDED = "details.steps:not([open]), .steps details:not([open])";
+const FOLDED = "details.steps:not([open]), .steps details:not([open]), details.agent:not([open])";
 conv.addEventListener("copy", (e) => {
   const sel = getSelection();
   if (!sel || sel.isCollapsed || !e.clipboardData) return;
@@ -1295,7 +1319,7 @@ function msgActions(kind, md) {
     setTimeout(() => { setIcon(b, "copy"); b.classList.remove("ok"); }, 1500);
   });
   if (kind === "assistant") {
-    const speak = btn("speak", "Read aloud", () => readAloud(md));
+    const speak = btn("speak", "Read aloud", (b) => readAloud(md, b.closest(".msg-assistant")));
     speak.classList.add("speak");
     speakText.set(speak, md);
     paintSpeaker(speak);
@@ -1318,13 +1342,20 @@ function msgActions(kind, md) {
   return bar;
 }
 
-// Read aloud: plain sentences (code blocks are named, not read), in parts: a short first part, so
-// the voice starts soon, then longer ones, each asked for while the one before plays. One reply
-// reads at a time. Each Read aloud button shows the state of its own reply, so a reply that is
-// drawn again (or the same reply in another place) keeps it. A second click stops it.
-let reading = null; // { md, ac: AbortController, audio }
+// Read aloud, as a player (after the Endless transcript player). The reply's own words are read:
+// each word on the page gets a span, sentences end at . ! ? … : or at the end of a block, and a
+// code block is one word, read as "code block". The sentences go to the speech model in short
+// parts (POST /speech), each asked for before its turn. The time of each word in its part is an
+// estimate from the part's length in seconds, by the word's characters, with pauses at
+// punctuation. While a reply reads, its words that are not read yet are grey, the word that the
+// voice says now is marked, and a click on a word goes to it. The play bar above the message box
+// has back and forward by sentence, play and pause, the speed, and stop. One reply reads at a time.
+// Each Read aloud button shows the state of its own reply (a second click stops it).
+let reading = null; // see readAloud
 let readError = null; // the last Read aloud error in the status line, cleared by the next read
 const speakText = new WeakMap(); // Read aloud button → the reply it reads
+const RATES = [1, 1.25, 1.5, 1.75, 2, 0.75];
+let readRate = Number(localStorage.getItem("tether.readRate")) || 1;
 
 function paintSpeaker(b) {
   const on = reading?.md === speakText.get(b);
@@ -1336,90 +1367,341 @@ function paintSpeaker(b) {
 }
 const paintSpeakers = () => document.querySelectorAll(".mbtn.speak").forEach(paintSpeaker);
 
+const BLOCK = "p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, pre, dt, dd";
+
+// The words of a reply on the page, in order: a span per word (made the first time), and the
+// <pre> of each code block.
+function replyWords(msg) {
+  const box = msg.firstElementChild?.classList.contains("mact") ? null : msg.firstElementChild;
+  if (!box) return [];
+  if (!box.querySelector(".w")) {
+    for (const pre of box.querySelectorAll("pre")) pre.classList.add("w", "wcode");
+    const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => (n.parentElement.closest("pre, button, svg, .katex-mathml") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    });
+    const texts = [];
+    for (let n; (n = walk.nextNode()); ) if (/\S/.test(n.data)) texts.push(n);
+    for (const t of texts) {
+      const frag = document.createDocumentFragment();
+      let at = 0;
+      for (const m of t.data.matchAll(/\S+/g)) {
+        if (m.index > at) frag.appendChild(document.createTextNode(t.data.slice(at, m.index)));
+        frag.appendChild(el("span", "w", m[0]));
+        at = m.index + m[0].length;
+      }
+      if (at < t.data.length) frag.appendChild(document.createTextNode(t.data.slice(at)));
+      t.replaceWith(frag);
+    }
+  }
+  return [...box.querySelectorAll(".w")];
+}
+
+// Sentences and parts from the words. A word: { say, weight, sentence, part }. A part: { text,
+// first, last (word indexes), url (a promise), times (the start of each word, in seconds) }.
+function readPlan(spans) {
+  const words = [];
+  const sentences = []; // index of each sentence's first word
+  const ends = new Set(); // indexes of words that end a sentence
+  let count = 0; // words in this sentence
+  spans.forEach((s, i) => {
+    const code = s.classList.contains("wcode");
+    const say = code ? "(code block)" : s.textContent;
+    const block = s.closest(BLOCK);
+    const nextBlock = spans[i + 1]?.closest(BLOCK);
+    count = !words.length || ends.has(i - 1) ? 1 : count + 1;
+    // A very long sentence (a long list without stops) is cut, for the speech model's limit.
+    const end = code || i === spans.length - 1 || nextBlock !== block || count >= 80 || /[.!?…:;]["'”’)\]]*$/.test(say);
+    if (count === 1) sentences.push(i);
+    if (end) ends.add(i);
+    // A word's share of its part's time: its letters, and a pause after a comma or a sentence.
+    const weight = say.length + 1 + (end ? 6 : /[,;)]$/.test(say) ? 3 : 0);
+    words.push({ say: end && !/[.!?…:;]["'”’)\]]*$/.test(say) ? say + "." : say, weight, sentence: sentences.length - 1 });
+  });
+  const parts = [];
+  let part = null;
+  sentences.forEach((first, n) => {
+    const last = (sentences[n + 1] ?? words.length) - 1;
+    const len = words.slice(first, last + 1).reduce((a, w) => a + w.say.length + 1, 0);
+    // A short first part, so the voice starts soon; then about 280 characters each (the API takes
+    // 4096; short parts are ready soon after a jump, and keep the word times near the truth).
+    const max = parts.length ? 280 : 120;
+    if (!part || (part.len + len > max && part.len > 0)) parts.push((part = { first, last, len: 0 }));
+    part.last = last;
+    part.len += len;
+  });
+  for (const [p, x] of parts.entries()) {
+    for (let i = x.first; i <= x.last; i++) words[i].part = p;
+    x.text = words.slice(x.first, x.last + 1).map((w) => w.say).join(" ");
+  }
+  return { words, sentences, parts };
+}
+
+// The reply that reads, again after it is drawn again (a new node with new spans).
+function readingMsg(r) {
+  if (r.msg.isConnected) return r.msg;
+  const n = nodes.get(r.id);
+  if (!n?.isConnected) return null;
+  r.msg = n;
+  r.spans = replyWords(n);
+  n.classList.add("reading");
+  paintWords(r, -1);
+  return n;
+}
+
+// Marks the words: before `r.word` read, `r.word` now, the rest not yet.
+function paintWords(r, from) {
+  const spans = r.spans;
+  if (from < 0) {
+    spans.forEach((s, i) => { s.classList.toggle("done", i < r.word); s.classList.toggle("now", i === r.word); });
+    return;
+  }
+  const [a, b] = from < r.word ? [from, r.word] : [r.word, from];
+  for (let i = a; i <= b && i < spans.length; i++) {
+    spans[i].classList.toggle("done", i < r.word);
+    spans[i].classList.toggle("now", i === r.word);
+  }
+}
+
 function stopReading() {
   if (!reading) return;
   const r = reading;
   reading = null;
   r.ac.abort();
+  cancelAnimationFrame(r.raf);
   r.audio.pause();
   r.audio.removeAttribute("src");
+  for (const p of r.plan.parts) p.url?.then((u) => URL.revokeObjectURL(u), () => {});
+  // The words go back to plain text (find in the conversation looks for text across words).
+  if (r.msg.isConnected) {
+    r.msg.classList.remove("reading");
+    for (const pre of r.msg.querySelectorAll("pre.w")) pre.classList.remove("w", "wcode", "done", "now");
+    for (const w of r.msg.querySelectorAll("span.w")) w.replaceWith(w.textContent);
+    r.msg.normalize();
+  }
+  $("readbar").hidden = true;
   paintSpeakers();
 }
 
-function speakable(md) {
-  return md
-    .replace(/```[\s\S]*?```/g, " (code block) ")
-    .replace(/`([^`]*)`/g, "$1")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, "")
-    .replace(/[*_~|]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-// Whole sentences per part: up to 200 characters in the first, 1500 in the others (the API takes
-// 4096). A longer sentence is cut between words.
-function speechParts(plain) {
-  const parts = [];
-  let cur = "";
-  for (const sentence of plain.split(/(?<=[.!?…])\s+/)) {
-    const max = parts.length ? 1500 : 200;
-    if (cur && cur.length + 1 + sentence.length > max) { parts.push(cur); cur = ""; }
-    cur = cur ? cur + " " + sentence : sentence;
-    while (cur.length > 1500) {
-      const cut = cur.lastIndexOf(" ", 1500);
-      const at = cut > 0 ? cut : 1500;
-      parts.push(cur.slice(0, at));
-      cur = cur.slice(at).trim();
-    }
-  }
-  if (cur) parts.push(cur);
-  return parts;
-}
-
-async function readAloud(md) {
+function readAloud(md, msg) {
   const same = reading?.md === md;
   stopReading();
-  if (same) return;
-  const plain = speakable(md);
-  if (!plain) return;
-  const r = { md, ac: new AbortController(), audio: new Audio() };
+  if (same || !msg) return;
+  const spans = replyWords(msg);
+  if (!spans.length) return;
+  const plan = readPlan(spans);
+  const r = {
+    md, msg, id: msg.dataset.id, spans, plan,
+    ac: new AbortController(), audio: new Audio(),
+    part: -1, // the part in the audio element
+    word: 0, // the word that is read now
+    paused: false, loading: false, raf: 0, token: 0,
+  };
   reading = r;
+  msg.classList.add("reading");
+  paintWords(r, -1);
   paintSpeakers();
   if (readError && $("status").textContent === readError) setStatus("");
-  const voice = chosenVoice();
-  const ask = async (part) => {
-    const res = await fetch("/speech", {
+  r.audio.onended = () => {
+    if (reading !== r) return;
+    if (r.part + 1 < plan.parts.length) playPart(r, r.part + 1, plan.parts[r.part + 1].first);
+    else stopReading();
+  };
+  r.audio.onplay = r.audio.onpause = () => paintReadbar();
+  $("readbar").hidden = false;
+  playPart(r, 0, 0);
+}
+
+function partAudio(r, p) {
+  const part = r.plan.parts[p];
+  if (!part) return null;
+  if (!part.url) {
+    const voice = chosenVoice();
+    part.url = fetch("/speech", {
       method: "POST",
       headers: { "x-tether": "1", "content-type": "application/json" },
-      body: JSON.stringify({ text: part, ...(voice ? { voice } : {}) }),
+      body: JSON.stringify({ text: part.text, ...(voice ? { voice } : {}) }),
       signal: r.ac.signal,
+    }).then(async (res) => {
+      if (!res.ok) await readApiResponse(res, "Could not read the reply aloud");
+      return URL.createObjectURL(await res.blob());
     });
-    if (!res.ok) await readApiResponse(res, "Could not read the reply aloud");
-    return URL.createObjectURL(await res.blob());
-  };
-  const play = (url) => new Promise((resolve, reject) => {
-    r.ac.signal.addEventListener("abort", resolve, { once: true });
-    r.audio.onended = resolve;
-    r.audio.onerror = () => reject(new Error("The audio did not play."));
-    r.audio.src = url;
-    r.audio.play().catch(reject);
-  });
+    part.url.catch(() => {}); // its error shows when its turn comes
+  }
+  return part.url;
+}
+
+// Plays part `p` from word `at`.
+async function playPart(r, p, at) {
+  const part = r.plan.parts[p];
+  setWord(r, at);
+  const token = ++r.token; // a later go-to wins
+  if (r.part === p && !r.loading && part.times) {
+    r.audio.currentTime = part.times[at - part.first];
+    if (!r.paused) r.audio.play().catch(() => {});
+    return;
+  }
+  r.part = p;
+  r.loading = true;
+  paintReadbar();
+  r.audio.pause();
   try {
-    const parts = speechParts(plain);
-    let next = ask(parts[0]);
-    for (let i = 0; i < parts.length && reading === r; i++) {
-      const url = await next;
-      next = i + 1 < parts.length ? ask(parts[i + 1]) : null;
-      next?.catch(() => {}); // its error shows when its turn comes
-      try { await play(url); } finally { URL.revokeObjectURL(url); }
-    }
+    const url = await partAudio(r, p);
+    if (reading !== r || r.token !== token) return;
+    await new Promise((resolve, reject) => {
+      r.audio.onloadedmetadata = resolve;
+      r.audio.onerror = () => reject(new Error("The audio did not play."));
+      r.audio.src = url;
+      r.audio.defaultPlaybackRate = r.audio.playbackRate = readRate;
+    });
+    if (reading !== r || r.token !== token) return;
+    part.times ??= wordTimes(r.plan, part, r.audio.duration);
+    r.audio.currentTime = part.times[r.word - part.first] ?? 0;
+    r.loading = false;
+    if (!r.paused) await r.audio.play();
+    paintReadbar();
+    follow(r);
+    partAudio(r, p + 1); // the next parts are ready when their turn comes
+    partAudio(r, p + 2);
   } catch (e) {
-    if (reading === r && e?.name !== "AbortError") setStatus((readError = e?.message || String(e)), true);
-  } finally {
-    if (reading === r) { reading = null; paintSpeakers(); }
+    if (reading === r && e?.name !== "AbortError") {
+      setStatus((readError = e?.message || String(e)), true);
+      stopReading();
+    }
   }
 }
+
+// The estimated start of each word of a part: a short silence first and last, and the rest by
+// each word's weight.
+function wordTimes(plan, part, duration) {
+  const ws = plan.words.slice(part.first, part.last + 1);
+  const total = ws.reduce((a, w) => a + w.weight, 0) || 1;
+  const lead = Math.min(0.15, duration * 0.05);
+  const span = Math.max(0, duration - lead - Math.min(0.35, duration * 0.08));
+  let at = 0;
+  return ws.map((w) => {
+    const t = lead + (at / total) * span;
+    at += w.weight;
+    return t;
+  });
+}
+
+function setWord(r, i) {
+  if (i === r.word) return;
+  const from = r.word;
+  r.word = i;
+  if (readingMsg(r)) paintWords(r, from);
+  paintReadbar();
+}
+
+// While the audio plays: the word that the voice says now.
+function follow(r) {
+  cancelAnimationFrame(r.raf);
+  const tick = () => {
+    if (reading !== r) return;
+    const part = r.plan.parts[r.part];
+    if (part?.times && !r.loading && !r.audio.paused) {
+      const t = r.audio.currentTime + 0.04; // a jump to a word can land a little before it
+      let i = 0;
+      while (i + 1 < part.times.length && part.times[i + 1] <= t) i++;
+      const was = r.spans[r.word];
+      const visible = was?.isConnected && inView(was);
+      setWord(r, part.first + i);
+      // The page follows the voice, if the person looks at the words that it reads.
+      const now = r.spans[r.word];
+      if (visible && now && now !== was && !inView(now)) now.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+    r.raf = requestAnimationFrame(tick);
+  };
+  r.raf = requestAnimationFrame(tick);
+}
+
+function inView(n) {
+  const a = n.getBoundingClientRect();
+  const b = scroller.getBoundingClientRect();
+  return a.bottom > b.top && a.top < b.bottom - 40;
+}
+
+// Go to word `i` (a click on it, or back and forward).
+function seekWord(i) {
+  const r = reading;
+  if (!r) return;
+  i = Math.max(0, Math.min(i, r.plan.words.length - 1));
+  playPart(r, r.plan.words[i].part, i);
+  follow(r);
+}
+
+function paintReadbar() {
+  const r = reading;
+  if (!r) return;
+  const playing = !r.paused;
+  const play = $("readPlay");
+  play.innerHTML = r.loading && playing ? '<span class="spin"></span>' : READ_ICON[playing ? "pause" : "play"];
+  play.title = playing ? "Pause" : "Play";
+  play.setAttribute("aria-label", play.title);
+  const s = r.plan.words[r.word]?.sentence ?? 0;
+  $("readWhere").textContent = `Sentence ${s + 1} of ${r.plan.sentences.length}`;
+  $("readProgress").style.setProperty("--p", String(r.plan.words.length > 1 ? r.word / (r.plan.words.length - 1) : 0));
+  $("readRate").textContent = `${readRate}×`;
+}
+
+const READ_ICON = {
+  play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="5" width="4" height="14" rx="1"/><rect x="13.5" y="5" width="4" height="14" rx="1"/></svg>',
+};
+
+$("readPlay").onclick = () => {
+  const r = reading;
+  if (!r) return;
+  r.paused = !r.paused;
+  if (r.paused) r.audio.pause();
+  else if (!r.loading) r.audio.play().catch(() => {});
+  paintReadbar();
+};
+$("readBack").onclick = () => {
+  const r = reading;
+  if (!r) return;
+  const s = r.plan.words[r.word].sentence;
+  const start = r.plan.sentences[s];
+  // Back to the start of this sentence; at its start (the first second), to the one before.
+  const part = r.plan.parts[r.part];
+  const into = part?.times ? r.audio.currentTime - part.times[start - part.first] : 0;
+  seekWord(r.word === start || (Number.isFinite(into) && into < 1) ? r.plan.sentences[Math.max(0, s - 1)] : start);
+};
+$("readNext").onclick = () => {
+  const r = reading;
+  if (!r) return;
+  const s = r.plan.words[r.word].sentence;
+  if (s + 1 < r.plan.sentences.length) seekWord(r.plan.sentences[s + 1]);
+  else stopReading();
+};
+$("readRate").onclick = () => {
+  readRate = RATES[(RATES.indexOf(readRate) + 1) % RATES.length];
+  localStorage.setItem("tether.readRate", String(readRate));
+  if (reading) reading.audio.playbackRate = readRate;
+  paintReadbar();
+};
+$("readStop").onclick = () => stopReading();
+$("readWhere").onclick = () => {
+  const n = reading && readingMsg(reading) && reading.spans[reading.word];
+  n?.scrollIntoView({ block: "center", behavior: "smooth" });
+};
+$("readProgress").onclick = (e) => {
+  const r = reading;
+  if (!r) return;
+  const b = e.currentTarget.getBoundingClientRect();
+  seekWord(Math.round(((e.clientX - b.left) / b.width) * (r.plan.words.length - 1)));
+};
+// A click on a word of the reply that reads goes to it (not when the click selects text or opens
+// a link).
+conv.addEventListener("click", (e) => {
+  const r = reading;
+  if (!r || e.button !== 0 || !getSelection()?.isCollapsed) return;
+  const w = e.target.closest?.(".reading .w");
+  if (!w || e.target.closest("a, button")) return;
+  readingMsg(r);
+  const i = r.spans.indexOf(w);
+  if (i >= 0) seekWord(i);
+});
 
 // --- quote a selection -----------------------------------------------------------------------------
 // Select text in the conversation: an "Ask Claude" button shows above it (as in ChatGPT). A click

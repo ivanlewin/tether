@@ -303,6 +303,28 @@ body.answering .qcard.open-q { display: none; }
 .qedit textarea { width: 100%; border: 0; outline: 0; resize: none; background: transparent; color: var(--fg); font: inherit; font-size: 13.5px; line-height: 1.5; max-height: 30vh; padding: 0 4px; }
 .qedit .qbtn { align-self: flex-end; }
 .qedit .qbtn.strong, .qitem .qbtn.strong { background: var(--fg); color: var(--bg); }
+/* Read aloud (app.js readAloud): the play bar, and the words of the reply that reads. */
+.readbar { display: flex; align-items: center; gap: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 6px 8px; box-shadow: 0 4px 14px rgba(0,0,0,0.06); }
+.readbar .rbtn { width: 32px; height: 32px; border-radius: 50%; border: 0; background: none; color: var(--fg); display: grid; place-items: center; cursor: pointer; flex: none; }
+.readbar .rbtn:hover { background: var(--sunk); }
+.readbar .rbtn svg { width: 15px; height: 15px; }
+.readbar .rbtn.play { background: var(--fg); color: var(--bg); }
+.readbar .rbtn.play svg { width: 14px; height: 14px; }
+.readbar .rbtn.play .spin { width: 13px; height: 13px; border: 1.8px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
+.readbar .rbtn.rate { width: auto; min-width: 40px; padding: 0 8px; border-radius: 9px; font: inherit; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted); }
+.readbar .rmid { flex: 1; min-width: 0; display: grid; gap: 5px; padding: 0 8px; }
+.readbar .rwhere { justify-self: start; border: 0; background: none; padding: 0; font: inherit; font-size: 12.5px; color: var(--muted); cursor: pointer; font-variant-numeric: tabular-nums; }
+.readbar .rwhere:hover { color: var(--fg); }
+.readbar .rprogress { position: relative; height: 4px; border-radius: 2px; background: var(--sunk); cursor: pointer; }
+.readbar .rprogress::before { content: ""; position: absolute; inset: -6px 0; }
+.readbar .rprogress > span { position: absolute; inset: 0 auto 0 0; width: calc(var(--p, 0) * 100%); border-radius: 2px; background: var(--accent); transition: width 0.15s linear; }
+.reading .w { cursor: pointer; border-radius: 4px; transition: color 0.2s, background-color 0.2s; }
+.reading span.w:not(.done):not(.now) { color: var(--faint); }
+.reading pre.w:not(.done):not(.now) { opacity: 0.55; }
+.reading span.w:hover { background: var(--sunk); }
+.reading span.w.now { color: var(--fg); background: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent); }
+.reading pre.w.now { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .reading .w, .readbar .rprogress > span { transition: none; } }
 .toast { display: flex; align-items: center; gap: 8px; font-size: 13px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 4px 4px 4px 12px; box-shadow: 0 4px 14px rgba(0,0,0,0.08); }
 .toast > span { flex: 1; }
 
@@ -334,8 +356,8 @@ body.answering .qcard.open-q { display: none; }
 .steps > summary::-webkit-details-marker { display: none; }
 .steps > summary:hover { background: var(--sunk); color: var(--fg); }
 .steps[open] > summary { color: var(--fg); }
-.steps .chev { width: 12px; height: 12px; flex: none; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 6 6 6-6 6'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 6 6 6-6 6'/%3E%3C/svg%3E") center / contain no-repeat; transition: transform 0.15s ease-out; }
-.steps[open] > summary .chev { transform: rotate(90deg); }
+.steps .chev, .agent .chev { width: 12px; height: 12px; flex: none; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 6 6 6-6 6'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 6 6 6-6 6'/%3E%3C/svg%3E") center / contain no-repeat; transition: transform 0.15s ease-out; }
+.steps[open] > summary .chev, .agent[open] > summary .chev { transform: rotate(90deg); }
 .steps .spin { display: none; width: 12px; height: 12px; flex: none; border: 1.6px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
 .steps.live:not([open]) > summary .spin { display: block; }
 .steps .head { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -351,12 +373,27 @@ body.answering .qcard.open-q { display: none; }
 .steps .row .name { font-weight: 550; }
 .steps .row .body { margin-left: 0; }
 /* A subagent's steps inside its Agent step (app.js subagentSteps). */
+.mdbox { max-height: 320px; overflow: auto; padding: 8px 12px; border-radius: 9px; background: var(--sunk); font-size: 14px; }
+.mdbox > :first-child { margin-top: 0; }
+.mdbox > :last-child { margin-bottom: 0; }
 .subagent { border-left: 2px solid var(--line); padding-left: 12px; }
-.subagent .slist { margin: 6px 0 2px; display: grid; gap: 0; }
+.subagent .slist { margin: 6px 0 2px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
 .subagent .subtext { font-size: 14px; color: var(--muted); padding: 2px 0 9px 20px; }
 .subagent .subtext > :first-child { margin-top: 0; }
 .subagent .subtext > :last-child { margin-bottom: 0; }
 @keyframes spin { to { transform: rotate(360deg); } }
+/* A subagent on its own (app.js agentCard). */
+.agent { border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-size: 14px; }
+.agent > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; color: var(--muted); border-radius: 11px; user-select: none; }
+.agent > summary::-webkit-details-marker { display: none; }
+.agent > summary:hover { background: var(--sunk); }
+.agent > summary .name { font-weight: 600; color: var(--fg); flex: none; }
+.agent > summary .what { color: var(--fg); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent > summary .kind, .agent > summary .state { font-size: 12px; flex: none; white-space: nowrap; }
+.agent.pending > summary .state::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 6px; vertical-align: -1px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
+.agent.err > summary .state { color: var(--err); }
+.agent > .body { padding: 2px 12px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+@media (max-width: 640px) { .agent > summary .kind { display: none; } }
 @media (prefers-reduced-motion: reduce) { .steps .spin { animation: none; border-right-color: currentColor; opacity: 0.6; } .steps .chev { transition: none; } }
 
 /* Find in conversation: a small bar at the top right of the conversation. */

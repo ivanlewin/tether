@@ -99,6 +99,17 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
         </button>
       </div>
+      <div id="readbar" class="readbar" role="group" aria-label="Read aloud" hidden>
+        <button type="button" id="readBack" class="rbtn" title="Previous sentence" aria-label="Previous sentence"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5v14"/><path d="m18 6-8 6 8 6z"/></svg></button>
+        <button type="button" id="readPlay" class="rbtn play" title="Pause" aria-label="Pause"></button>
+        <button type="button" id="readNext" class="rbtn" title="Next sentence" aria-label="Next sentence"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 5v14"/><path d="m6 6 8 6-8 6z"/></svg></button>
+        <div class="rmid">
+          <button type="button" id="readWhere" class="rwhere" title="Show the words that are read now"></button>
+          <div id="readProgress" class="rprogress" title="Go to a place in the reply"><span></span></div>
+        </div>
+        <button type="button" id="readRate" class="rbtn rate" title="Speed" aria-label="Speed">1×</button>
+        <button type="button" id="readStop" class="rbtn" title="Stop reading" aria-label="Stop reading"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+      </div>
       <form id="form" class="box">
         <div id="ac" class="ac" role="listbox" aria-label="Suggestions" hidden></div>
         <div id="tray" class="tray" hidden></div>
