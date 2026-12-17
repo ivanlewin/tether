@@ -1635,9 +1635,15 @@ function paintReadbar() {
   if (!r) return;
   const playing = !r.paused;
   const play = $("readPlay");
-  play.innerHTML = r.loading && playing ? '<span class="spin"></span>' : READ_ICON[playing ? "pause" : "play"];
-  play.title = playing ? "Pause" : "Play";
-  play.setAttribute("aria-label", play.title);
+  // Drawn again only when it changes: this runs at each word, and a click whose icon is replaced
+  // between the press and the release is lost (more often at a faster speed).
+  const icon = r.loading && playing ? "spin" : playing ? "pause" : "play";
+  if (play.dataset.icon !== icon) {
+    play.dataset.icon = icon;
+    play.innerHTML = icon === "spin" ? '<span class="spin"></span>' : READ_ICON[icon];
+    play.title = playing ? "Pause" : "Play";
+    play.setAttribute("aria-label", play.title);
+  }
   const s = r.plan.words[r.word]?.sentence ?? 0;
   $("readWhere").textContent = `Sentence ${s + 1} of ${r.plan.sentences.length}`;
   $("readProgress").style.setProperty("--p", String(r.plan.words.length > 1 ? r.word / (r.plan.words.length - 1) : 0));
