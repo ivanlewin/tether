@@ -428,13 +428,15 @@ function renderGroups() {
     head.onclick = () => toggle(gkey);
     groupMenu(head, { groupKey: g.repo_root, path: g.repo_root, deleted: g.exists === false });
     const subs = el("div", "subs");
-    g.subgroups.forEach((s, i) => {
+    g.subgroups.forEach((s) => {
       const skey = "s:" + s.key;
       const hasCurrent = s.sessions.some((x) => x.id === current);
-      // Open by default: the newest checkout of the repo, the one with the open session, and all
-      // of them while searching. A click wins over the default.
+      // Closed by default. Open: a folder with a conversation in progress (working, or waiting for
+      // an answer), the one with the conversation on screen, and all of them while searching. A
+      // click wins over the default.
       const pinnedSub = isPinnedSub(g, s);
-      const isOpen = searching || (closed.has(skey) ? false : closed.has("o:" + skey) || i === 0 || hasCurrent || pinnedSub);
+      const inProgress = s.sessions.some((x) => ["busy", "waiting"].includes(live.get(x.id)?.status));
+      const isOpen = searching || (closed.has(skey) ? false : closed.has("o:" + skey) || inProgress || hasCurrent);
       const sb = el("div", "sub" + (isOpen ? "" : " closed"));
       const sh = el("div", "shead" + (s.exists ? "" : " gone"));
       sh.innerHTML = SVG.chev + (s.kind === "branch" ? SVG.branch : SVG.folder);
