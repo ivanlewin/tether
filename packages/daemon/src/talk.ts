@@ -20,6 +20,7 @@ import { VOICE_MARK } from "./transcript.ts";
 import { enqueue } from "./queue.ts";
 import { selectionOf, type Selection } from "./selection.ts";
 import { MacAudio } from "./macaudio.ts";
+import { saveAttachment, type Attachment } from "./attach.ts";
 
 const LIVE_MODEL = process.env.TETHER_LIVE_MODEL ?? "gpt-live-1.2";
 // The voices that GPT-Live accepts (tested 2026-12-02, and on gpt-live-1.2 2026-12-18; others answer
@@ -33,6 +34,8 @@ const SLACK_MS = 300;
 // Quiet progress for GPT-Live at most this often, so it can answer "what is it doing?".
 const PROGRESS_MS = 4000;
 const HISTORY = 300;
+// How long a request waits for the page's picture of the shared screen.
+const FRAME_WAIT_MS = 1500;
 
 const YES = /^\W*(yes|yeah|yep|sure|ok(ay)?|go( ahead)?|do it|allow( it)?|approve[d]?|fine|s[ií]|dale|ok dale|hazlo|adelante|claro|perfecto|de una)\b/i;
 const NO = /^\W*(no|nope|don'?t|do not|deny|stop|cancel|wait|nah|negativo|para|par[aá]|detente|cancela|no lo hagas|esper[aá])\b/i;
@@ -128,6 +131,11 @@ export class Talk {
   private ended = false;
   // Set when the person stops Claude Code; the turn's "stopped early" result is then not spoken.
   private stopping = false;
+  // The screen that the person shares (WebRTC video, gpt-live-1.2): GPT-Live sees it live, and
+  // each new request to the agent gets a picture of it (the page sends one when asked).
+  private screen = false;
+  private frameSeq = 0;
+  private frameWaits = new Map<number, (jpeg: Buffer | null) => void>();
   // Delegations are handled one at a time, in order.
   private chain: Promise<void> = Promise.resolve();
 
@@ -246,6 +254,8 @@ export class Talk {
   // last delegation and this one (offset_ms marks where this one was made).
   private async delegated(delegation_id: string, offset_ms: number) {
     this.current = delegation_id;
+    // The picture is taken now, while the words settle: it shows what the person looked at.
+    const frame = this.screen ? this.grabFrame() : Promise.resolve(null);
     await new Promise((r) => setTimeout(r, SETTLE_MS));
     const fresh = this.input.filter((d) => d.end_ms > this.inputCursor && d.start_ms <= offset_ms + SLACK_MS);
     const text = fresh.map((d) => d.text).join("").replace(/\s+/g, " ").trim();
@@ -270,8 +280,11 @@ export class Talk {
     const queued = !!state?.busy;
     try {
       const selected = { agent: this.target.agent, model: this.target.model };
-      if (id && queued) enqueue(id, this.target.cwd, VOICE_MARK + text, [], selected);
-      const sid = id && queued ? id : await sendInConversation({ cwd: this.target.cwd, session_id: id ?? undefined, text: VOICE_MARK + text, ...selected });
+      const jpeg = await frame;
+      const attachments: Attachment[] = jpeg ? [saveAttachment("screen.jpg", "image/jpeg", jpeg)] : [];
+      if (jpeg) this.log(`with a picture of the screen (${Math.round(jpeg.length / 1024)} KB)`);
+      if (id && queued) enqueue(id, this.target.cwd, VOICE_MARK + text, attachments, selected);
+      const sid = id && queued ? id : await sendInConversation({ cwd: this.target.cwd, session_id: id ?? undefined, text: VOICE_MARK + text, attachments, ...selected });
       // Follow the session that got the work (another agent of the conversation has its own).
       if (!queued) this.watch(sid);
       if (!id) {
@@ -374,6 +387,40 @@ export class Talk {
     for (const w of this.history) if (w.seq > after) res.write(sse(w));
     this.clients.add(res);
     res.on("close", () => this.clients.delete(res));
+  }
+
+  // The page started or stopped sharing its screen. GPT-Live gets the fact, and it says so when
+  // a result arrives, so it does not describe a screen it no longer sees.
+  setScreen(on: boolean, label?: string) {
+    if (this.screen === on) return;
+    this.screen = on;
+    this.log(on ? `screen shared${label ? ` (${clip(label, 80)})` : ""}` : "screen no longer shared");
+    if (!on) for (const done of this.frameWaits.values()) done(null);
+    this.sideband.thinking(
+      on
+        ? `The person now shares their screen${label ? ` (${clip(label, 80)})` : ""}. You see it live. You may answer simple questions about what you see yourself. Delegate work about it as usual: your work gets a picture of the screen with each request.`
+        : "The person stopped sharing their screen. You do not see it any more; earlier pictures are history.",
+      null,
+    );
+  }
+
+  // A picture of the shared screen, from the page (JPEG), for request n.
+  frame(n: number, jpeg: Buffer | null) {
+    this.frameWaits.get(n)?.(jpeg);
+  }
+
+  private grabFrame(): Promise<Buffer | null> {
+    const n = ++this.frameSeq;
+    return new Promise((resolve) => {
+      const done = (jpeg: Buffer | null) => {
+        clearTimeout(timer);
+        this.frameWaits.delete(n);
+        resolve(jpeg);
+      };
+      const timer = setTimeout(() => done(null), FRAME_WAIT_MS);
+      this.frameWaits.set(n, done);
+      this.broadcast({ type: "frame", n });
+    });
   }
 
   // Mac audio only: the microphone on or off (GPT-Live then hears silence).

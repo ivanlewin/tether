@@ -38,6 +38,8 @@ export async function startVoice({ cwd, session_id, title, native, agent, model 
   hooks = h;
   clearTimeout(prepTimer);
   const me = (v = { session_id: session_id ?? null, native: !!native, meters: [], speaking: false, muted: false, level: 0, caption: { who: null, text: "" } });
+  // Resolved when the daemon has the talk (talkId), or when the voice ends.
+  me.ready = new Promise((r) => (me.setReady = r));
   show("connecting");
   hooks.onChange?.();
   if (native) return startNative(me, { cwd, session_id, title, agent, model });
@@ -65,6 +67,7 @@ export async function startVoice({ cwd, session_id, title, native, agent, model 
       meter(me, e.streams[0], "remote");
     };
     pc.addTrack(me.mic.getAudioTracks()[0], me.mic);
+    me.videoSender = addVideo(pc);
     meter(me, me.mic, "mic");
     pc.onconnectionstatechange = () => {
       if (v === me && ["failed", "closed"].includes(pc.connectionState)) finish("The voice connection ended.", true);
@@ -78,6 +81,7 @@ export async function startVoice({ cwd, session_id, title, native, agent, model 
     if (!r.ok) throw new Error(j.message || `The daemon returned ${r.status}.`);
     if (v !== me) return post(`/talk/${j.talk_id}/close`);
     me.talkId = j.talk_id;
+    me.setReady();
     await pc.setRemoteDescription({ type: "answer", sdp: j.sdp });
     listen(me);
   } catch (e) {
@@ -94,6 +98,7 @@ async function startPrepared(me, p, micAsked, target) {
   const { pc, dc, sender } = p;
   me.pc = pc;
   me.dc = dc;
+  me.videoSender = p.videoSender;
   me.prepared = true;
   me.audio = new Audio();
   me.audio.autoplay = true;
@@ -109,7 +114,7 @@ async function startPrepared(me, p, micAsked, target) {
   const j = await r.json().catch(() => ({}));
   if (r.status === 409 && j.error === "stale_ticket") {
     pc.close();
-    me.pc = me.dc = null;
+    me.pc = me.dc = me.videoSender = null;
     me.prepared = false;
     return false;
   }
@@ -119,6 +124,7 @@ async function startPrepared(me, p, micAsked, target) {
     return true;
   }
   me.talkId = j.talk_id;
+  me.setReady();
   listen(me);
   await pc.setRemoteDescription({ type: "answer", sdp: p.answer });
   let mic;
@@ -194,6 +200,7 @@ async function prepareNow(t) {
     const pc = (mine.pc = new RTCPeerConnection());
     // Audio in the offer, without the microphone: the browser asks for it only on the press.
     mine.sender = pc.addTransceiver("audio").sender;
+    mine.videoSender = addVideo(pc);
     mine.dc = pc.createDataChannel("oai-events");
     await pc.setLocalDescription(await pc.createOffer());
     await iceDone(pc);
@@ -235,6 +242,7 @@ async function startNative(me, { cwd, session_id, title, agent, model }) {
     if (!r.ok) throw new Error(j.message || `The daemon returned ${r.status}.`);
     if (v !== me) return post(`/talk/${j.talk_id}/close`);
     me.talkId = j.talk_id;
+    me.setReady();
     listen(me);
   } catch (e) {
     finish(e.message || String(e), true);
@@ -269,6 +277,8 @@ function finish(message, isError) {
   const me = v;
   if (!me) return;
   v = null;
+  me.setReady?.();
+  stopScreen(me, true);
   if (me.talkId) post(`/talk/${me.talkId}/close`).catch(() => {});
   try { me.dc?.close(); } catch {}
   try { me.pc?.close(); } catch {}
@@ -293,6 +303,103 @@ function iceDone(pc) {
       }
     });
   });
+}
+
+// --- the screen ----------------------------------------------------------------------------------
+// gpt-live-1.2 sees video over WebRTC (H.264). The offer has a video transceiver with no source;
+// sharing puts the screen's track on it (replaceTrack), and stopping takes it off. The voice sees
+// the screen live; each new request to Claude Code gets a picture of it (talk.ts asks for "frame").
+
+const SCREEN = { video: { frameRate: { ideal: 10, max: 15 } }, audio: false };
+// Claude reads pictures up to this long edge without scaling them down.
+const FRAME_EDGE = 1568;
+
+function addVideo(pc) {
+  const codecs = RTCRtpSender.getCapabilities?.("video")?.codecs ?? [];
+  if (!codecs.some((c) => /h264/i.test(c.mimeType))) return null;
+  return pc.addTransceiver("video", { direction: "sendonly" }).sender;
+}
+
+export const screenShared = () => !!v?.screen;
+export const canShareScreen = () => !!navigator.mediaDevices?.getDisplayMedia;
+// Browsers allow the screen picker only in a click: a caller that starts the voice in the same click
+// asks for it first, and passes the promise to shareScreen.
+export const askScreen = () => navigator.mediaDevices.getDisplayMedia(SCREEN);
+
+// Share the screen or a window with the voice; again, stop sharing.
+export async function shareScreen(asked = null) {
+  const me = v;
+  if (me?.screen && !asked) return stopScreen(me);
+  let stream;
+  try {
+    stream = await (asked ?? askScreen());
+  } catch {
+    return; // the person closed the picker
+  }
+  const track = stream.getVideoTracks()[0];
+  const drop = () => stream.getTracks().forEach((t) => t.stop());
+  if (!me || v !== me || me.native || !track) return drop();
+  await me.ready;
+  if (v !== me) return drop();
+  if (!me.videoSender) {
+    drop();
+    return hooks.onNotice?.("This browser cannot send video to the voice (it has no H.264).", true);
+  }
+  stopScreen(me, true);
+  track.contentHint = "detail"; // text stays sharp, at the cost of motion
+  await me.videoSender.replaceTrack(track);
+  const video = document.createElement("video");
+  video.muted = true;
+  video.srcObject = stream;
+  video.play().catch(() => {});
+  me.screen = { stream, track, video, grab: typeof ImageCapture === "function" ? new ImageCapture(track) : null };
+  // The browser's own "Stop sharing" bar.
+  track.onended = () => me.screen?.track === track && stopScreen(me);
+  post(`/talk/${me.talkId}/screen`, { on: true, label: track.label });
+  paintShare(me);
+}
+
+function stopScreen(me, quiet = false) {
+  const sc = me.screen;
+  if (!sc) return;
+  me.screen = null;
+  me.videoSender?.replaceTrack(null).catch(() => {});
+  sc.stream.getTracks().forEach((t) => t.stop());
+  sc.video.srcObject = null;
+  if (!quiet && me.talkId) post(`/talk/${me.talkId}/screen`, { on: false });
+  paintShare(me);
+}
+
+function paintShare(me) {
+  if (v === me) $("share").setAttribute("aria-pressed", String(!!me.screen));
+}
+
+// The picture of the screen for request n (JPEG). ImageCapture works in a tab in the background,
+// where a video element can stop showing new frames.
+async function sendFrame(me, n) {
+  const sc = me.screen;
+  if (!sc) return;
+  try {
+    let src = null;
+    if (sc.grab) src = await sc.grab.grabFrame().catch(() => null);
+    src ??= sc.video.videoWidth ? sc.video : null;
+    if (!src) return;
+    const w = src.width || src.videoWidth, h = src.height || src.videoHeight;
+    const k = Math.min(1, FRAME_EDGE / Math.max(w, h));
+    const c = document.createElement("canvas");
+    c.width = Math.round(w * k);
+    c.height = Math.round(h * k);
+    c.getContext("2d").drawImage(src, 0, 0, c.width, c.height);
+    src.close?.();
+    const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.85));
+    if (!blob || v !== me) return;
+    const jpeg = await new Promise((r) => {
+      const fr = new FileReader();
+      fr.onload = () => r(String(fr.result).split(",")[1]);
+      fr.readAsDataURL(blob);
+    });
+    post(`/talk/${me.talkId}/frame`, { n, jpeg });
+  } catch {}
 }
 
 // --- events --------------------------------------------------------------------------------------
@@ -351,6 +458,9 @@ function onTalk(me, w) {
       $("orb").style.setProperty("--level", me.level.toFixed(3));
       break;
     }
+    case "frame":
+      sendFrame(me, w.n);
+      break;
     case "heard":
       hooks.onHeard?.(w.text);
       break;

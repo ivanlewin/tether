@@ -3,7 +3,7 @@ import { createModelPicker } from "/web/model-picker.js";
 import { readApiResponse } from "/web/api.js";
 import { markdown, codeBlock, copyText } from "/web/md.js";
 import { richText, tidyPaste } from "/web/editor.js";
-import { startVoice, stopVoice, voiceOn, voiceSession, toggleMute, chosenVoice, chooseVoice, prepareVoice } from "/web/voice.js";
+import { startVoice, stopVoice, voiceOn, voiceSession, toggleMute, chosenVoice, chooseVoice, prepareVoice, shareScreen, canShareScreen, askScreen } from "/web/voice.js";
 
 const $ = (id) => document.getElementById(id);
 // Inside the VS Code tab (packages/vscode/src/app.ts). The page does not reload when it moves
@@ -1176,6 +1176,8 @@ function compose() {
   talk.setAttribute("aria-pressed", String(voiceOn()));
   talk.disabled = !voiceOn() && (!!held || !(newCwd || sess?.cwd || startedIn));
   talk.title = voiceOn() ? "End the voice" : "Talk (voice mode)";
+  // In the VS Code tab, Share continues the voice in the browser (VS Code gives the tab no screen).
+  $("share").hidden = !voiceOn() || !(EMBED === "vscode" || canShareScreen());
   // The connection for the mic, made before the press (voice.js, Instant Connect).
   prepareVoice(voiceOn() || talk.disabled ? null : voiceTarget());
   paintDictate();
@@ -2780,6 +2782,25 @@ $("vpick").onchange = () => {
 loadVoices();
 $("hang").onclick = () => stopVoice();
 $("mute").onclick = () => toggleMute();
+$("share").onclick = () => {
+  if (EMBED !== "vscode") return shareScreen();
+  // The browser page starts the voice again in the same conversation, with the screen.
+  const t = vt;
+  if (!t) return;
+  const q = new URLSearchParams(t.session_id ? { session: t.session_id, video: "1" } : { cwd: t.cwd, video: "1" });
+  stopVoice();
+  parent.postMessage({ type: "open", url: `${location.origin}/?${q}` }, "*");
+  setStatus("The voice continues in your browser, with your screen. Press “Share your screen and talk” there.");
+};
+// ?video=1 (from the VS Code tab): one click starts the voice and the screen picker (browsers allow
+// the picker only in a click).
+$("shareStart").onclick = () => {
+  $("shareStart").hidden = true;
+  const asked = askScreen();
+  asked.catch(() => {});
+  if (!voiceOn()) talk();
+  shareScreen(asked);
+};
 document.addEventListener("keydown", (e) => {
   if (e.target.closest?.("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
   if ((e.key === "m" || e.key === "M") && voiceOn()) toggleMute();
@@ -3293,6 +3314,11 @@ function fromUrl() {
   const id = p.get("session"), cwd = p.get("cwd");
   if (id && id !== current) open(id, false);
   else if (!id && cwd && cwd !== newCwd) newSession(cwd, false);
+  if (p.get("video") === "1" && EMBED !== "vscode") {
+    p.delete("video");
+    history.replaceState(null, "", `/?${p}`);
+    $("shareStart").hidden = !canShareScreen();
+  }
   // ?voice=1 (the VS Code command "Talk"): start the voice once the page knows the folder.
   if (p.get("voice") === "1" && EMBED !== "vscode") {
     p.delete("voice");

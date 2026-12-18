@@ -276,6 +276,26 @@ every real request to Tether, and Tether gives it to Claude Code.
   - Measured (2026-12-18): in the browser, press to "Listening" 1.25 s with a ticket, 1.75 s
     without. Mac audio, press to `session.started`: 0.4 s with the spare WebSocket, 1.36 s
     without. gpt-live-1.2 also starts faster than 1.1 (WebSocket: about 1.2 s against 2.1 s).
+- Screen sharing (2026-12-18, gpt-live-1.2). GPT-Live sees video only over WebRTC (H.264); its
+  WebSocket has no video. Every WebRTC offer (prepared or not) has a `sendonly` video transceiver
+  with no source, when the browser has H.264. Share in the voice strip asks for a screen or a window
+  (`getDisplayMedia`, 10 to 15 frames a second, `contentHint` "detail") and puts it on that
+  transceiver (`replaceTrack`); Share again, the browser's own Stop bar, or the end of the voice
+  takes it off. `POST /talk/:id/screen {on, label}` tells the daemon, which tells GPT-Live with
+  `session.thinking.append`. GPT-Live then answers simple questions about the screen itself.
+  - Claude Code sees it too: while the screen is shared, each new request (not an answer or a
+    stop) asks the page for a picture (SSE `frame`), during the 500 ms that the words settle. The
+    page sends a JPEG at most 1568 px on the long edge (`ImageCapture` when the browser has it, so a
+    window in the background still gives new frames) to `POST /talk/:id/frame {n, jpeg}`, and the
+    message goes to Claude Code with the picture as an attachment. A request waits at most 1.5 s
+    for it.
+  - The VS Code tab cannot share (VS Code gives its page no screen and no microphone), so Share
+    there ends the Mac-audio voice and opens the conversation in the browser with `?video=1`. That
+    page shows "Share your screen and talk": one click starts the voice and the screen picker
+    (browsers allow the picker only in a click).
+  - Video costs $0.07 a minute while shared (audio alone $0.05). Tested in the sandbox with a fake
+    screen (green): the voice answered "green" by itself, and a request went with a 1280×720
+    picture.
 - Settings: `TETHER_LIVE_MODEL` (`gpt-live-1.2`; 1.1 before 2026-12-18, at the same price), `TETHER_VOICE` (the default voice, `marin`),
   `TETHER_CLAUDE_BIN`.
 - Voices: GPT-Live accepts marin, cedar, alloy, ash, ballad, coral, echo, sage, shimmer, verse

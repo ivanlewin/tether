@@ -133,11 +133,23 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
           }
         }
         // Answers and Stop go to the session (web.ts); the voice only ends here.
-        const t = url.pathname.match(/^\/talk\/([0-9a-f-]{36})\/(close|mute|attach)$/);
+        const t = url.pathname.match(/^\/talk\/([0-9a-f-]{36})\/(close|mute|attach|screen|frame)$/);
         if (t) {
           const talk = getTalk(t[1]);
           if (!talk) return send(404, { error: "not_found" });
           if (t[2] === "mute") return send(200, { ok: talk.mute(body.muted === true) });
+          if (t[2] === "screen") {
+            talk.setScreen(body.on === true, typeof body.label === "string" ? body.label : undefined);
+            return send(200, { ok: true });
+          }
+          if (t[2] === "frame") {
+            // A JPEG of the shared screen, base64, for the request that asked for it (n).
+            const jpeg = typeof body.jpeg === "string" && body.jpeg.length < 12_000_000 ? Buffer.from(body.jpeg, "base64") : null;
+            const ok = !!jpeg && jpeg.length > 3 && jpeg[0] === 0xff && jpeg[1] === 0xd8;
+            if (typeof body.n !== "number") return send(400, { error: "bad_request" });
+            talk.frame(body.n, ok ? jpeg : null);
+            return send(ok ? 200 : 400, ok ? { ok: true } : { error: "bad_request", message: "jpeg is required." });
+          }
           if (t[2] === "attach") {
             if (typeof body.live_id !== "string" || !/^live_[A-Za-z0-9_-]{8,200}$/.test(body.live_id)) return send(400, { error: "bad_request", message: "live_id is required." });
             try {

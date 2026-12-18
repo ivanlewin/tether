@@ -85,6 +85,7 @@
       <div id="queue" class="queue" hidden></div>
       <div id="toast" class="toast" role="status" hidden></div>
       <div id="qsay" class="sr" role="status" aria-live="polite"></div>
+      <button type="button" id="shareStart" class="sharestart" hidden>Share your screen and talk</button>
       <div id="voice" class="voice" hidden>
         <span id="orb" class="orb" aria-hidden="true"></span>
         <div class="vtext">
@@ -94,6 +95,9 @@
         </div>
         <button type="button" id="mute" class="vbtn" aria-pressed="false" title="Mute the microphone (M)" aria-label="Mute the microphone">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="slash" d="M4 4l16 16"/></svg>
+        </button>
+        <button type="button" id="share" class="vbtn" aria-pressed="false" title="Share your screen with the voice" aria-label="Share your screen" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/><path class="slash" d="M4 4l16 16"/></svg>
         </button>
         <button type="button" id="hang" class="vbtn end" title="End the voice" aria-label="End the voice">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
