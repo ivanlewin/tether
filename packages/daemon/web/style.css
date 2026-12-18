@@ -100,6 +100,9 @@ button { font: inherit; color: inherit; }
 .menu .mh { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--faint); padding: 7px 9px 3px; }
 .menu button { border: 0; background: none; font: inherit; font-size: 13px; color: var(--fg); text-align: left; padding: 6px 9px 6px 28px; border-radius: 6px; cursor: pointer; position: relative; }
 .menu button:hover, .menu button:focus-visible { background: var(--hover); outline: none; }
+/* The status filter: the same dots as in the list; the filter button shows that one is on. */
+.menu button .dot { display: inline-block; vertical-align: 1px; margin-right: 8px; }
+#filter.on { color: var(--accent); }
 .menu button[aria-checked=true]::before { content: ""; position: absolute; left: 10px; top: 50%; width: 9px; height: 5px; border-left: 2px solid var(--accent); border-bottom: 2px solid var(--accent); transform: translateY(-70%) rotate(-45deg); }
 @keyframes pulse { 50% { opacity: 0.45; } }
 

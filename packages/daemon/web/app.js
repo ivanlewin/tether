@@ -218,11 +218,15 @@ refreshBtn.onclick = async () => {
 // window's folders first, then the sidebar's order (recent, name, or the person's own drag order),
 // deleted folders last; a change here changes the sidebar too.
 let showDeleted = false, sortBy = "recent";
+// "Show only": the states of the conversations to list (busy, waiting, idle); empty, all of them.
+let statusFilter = new Set();
 let pins = []; // the checkouts of the VS Code window's folders: { repo_root, worktree, branch }
 let customOrder = []; // repo roots, in the order the person dragged them in the sidebar
 try {
   showDeleted = localStorage.getItem("tether.showDeleted") === "1";
   sortBy = localStorage.getItem("tether.sort") === "name" ? "name" : "recent";
+  const st = JSON.parse(localStorage.getItem("tether.status") || "[]");
+  if (Array.isArray(st)) statusFilter = new Set(st.filter((x) => ["busy", "waiting", "idle"].includes(x)));
 } catch {}
 function keep(k, v) { try { localStorage.setItem(k, v); } catch {} }
 if (EMBED === "vscode") {
@@ -271,13 +275,32 @@ function menu(open) {
   filterBtn.setAttribute("aria-expanded", String(open));
   for (const b of filterMenu.querySelectorAll("[data-sort]")) b.setAttribute("aria-checked", String(b.dataset.sort === sortBy));
   filterMenu.querySelector("[data-filter=deleted]").setAttribute("aria-checked", String(showDeleted));
+  for (const b of filterMenu.querySelectorAll("[data-status]")) b.setAttribute("aria-checked", String(statusFilter.has(b.dataset.status)));
+  paintFilterBtn();
   if (open) filterMenu.querySelector("button").focus();
 }
 filterBtn.onclick = (e) => { e.stopPropagation(); menu(filterMenu.hidden); };
+function paintFilterBtn() {
+  filterBtn.classList.toggle("on", statusFilter.size > 0);
+  filterBtn.title = statusFilter.size ? "Sort and filter (a filter is on)" : "Sort and filter";
+}
+paintFilterBtn();
+// The state of a conversation for "Show only": null when it is not open anywhere.
+function liveState(x) {
+  const l = live.get(x.id);
+  return l ? l.status || "idle" : null;
+}
 filterMenu.onclick = (e) => {
   e.stopPropagation();
   const b = e.target.closest("button");
   if (!b) return;
+  if (b.dataset.status) {
+    const k = b.dataset.status;
+    if (!statusFilter.delete(k)) statusFilter.add(k);
+    keep("tether.status", JSON.stringify([...statusFilter]));
+    menu(true);
+    return renderGroups();
+  }
   if (b.dataset.sort) sortBy = b.dataset.sort;
   else showDeleted = !showDeleted;
   if (sortBy !== "custom") keep("tether.sort", sortBy);
@@ -406,9 +429,16 @@ function renderGroups() {
   const out = [];
   const searching = !!query;
   const hide = !searching && !showDeleted;
+  // "Show only" works like a search: only the matches, in open folders.
+  const filtering = statusFilter.size > 0;
+  const shown = (x) => !filtering || statusFilter.has(liveState(x));
+  const opened = searching || filtering;
   let hidden = 0;
   const groups = [];
-  for (const g0 of data.groups) {
+  for (const g1 of data.groups) {
+    const g0 = filtering ? { ...g1, subgroups: g1.subgroups.map((s) => ({ ...s, sessions: s.sessions.filter(shown) })).filter((s) => s.sessions.length) } : g1;
+    if (filtering && !g0.subgroups.length) continue;
+    if (filtering) g0.count = g0.subgroups.reduce((n, s) => n + s.sessions.length, 0);
     if (!hide) { groups.push(g0); continue; }
     const subgroups = g0.exists === false ? [] : g0.subgroups.filter((s) => s.exists);
     hidden += g0.subgroups.length - subgroups.length;
@@ -420,7 +450,7 @@ function renderGroups() {
     const pinnedGroup = pins.some((c) => c.repo_root === g.repo_root);
     const gkey = "g:" + g.repo_root;
     // A project is closed by default when all its folders are; a click wins over the default.
-    const gOpen = searching || (closed.has(gkey) ? false : closed.has("o:" + gkey) || g.subgroups.some((s) => subOpen(s, searching)));
+    const gOpen = opened || (closed.has(gkey) ? false : closed.has("o:" + gkey) || g.subgroups.some((s) => subOpen(s, opened)));
     const box = el("div", "group" + (gOpen ? "" : " closed"));
     const head = el("div", "ghead");
     head.innerHTML = SVG.chev;
@@ -436,7 +466,7 @@ function renderGroups() {
     g.subgroups.forEach((s) => {
       const skey = "s:" + s.key;
       const pinnedSub = isPinnedSub(g, s);
-      const isOpen = subOpen(s, searching);
+      const isOpen = subOpen(s, opened);
       const sb = el("div", "sub" + (isOpen ? "" : " closed"));
       const sh = el("div", "shead" + (s.exists ? "" : " gone"));
       sh.innerHTML = SVG.chev + (s.kind === "branch" ? SVG.branch : SVG.folder);
@@ -465,7 +495,7 @@ function renderGroups() {
         renderGroups();
       };
       const items = el("div", "items");
-      const all = expanded.has(skey) || searching ? s.sessions : s.sessions.filter(recentSession);
+      const all = expanded.has(skey) || opened ? s.sessions : s.sessions.filter(recentSession);
       for (const x of all) items.appendChild(sessionRow(x));
       const older = s.sessions.length - all.length;
       if (older) {
@@ -485,8 +515,9 @@ function renderGroups() {
     box.append(head, subs);
     out.push(box);
   }
-  if (data.archived?.length) out.push(archivedSection(data.archived, searching));
-  if (!out.length) out.push(el("div", "side-note", query ? "No session matches." : "No sessions."));
+  const archived = (data.archived ?? []).filter(shown);
+  if (archived.length) out.push(archivedSection(archived, opened));
+  if (!out.length) out.push(el("div", "side-note", query ? "No session matches." : filtering ? "No conversation matches “Show only” in the filter menu." : "No sessions."));
   if (hide && hidden && !out.some((x) => x.classList.contains("group"))) out.push(el("div", "side-note", `${hidden} deleted folder${hidden === 1 ? "" : "s"} hidden.`));
   nav.replaceChildren(...out);
 }
