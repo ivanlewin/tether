@@ -377,7 +377,19 @@ the first client of phase 2.
   one per session and sends one message after each finished turn; when VS Code holds the session,
   the next message waits until VS Code is idle, then the handoff runs. In the page: Pause and
   Continue, Move up and Move down, Edit (pauses while the editor is open), Remove with Undo (Undo
-  pauses), and Send now (it stops Tether's own reply; Tether cannot stop VS Code or a terminal).
+  pauses), and Send now. Tether cannot stop VS Code or a terminal.
+  - Send now while Claude Code works in Tether's own run (2026-12-18): the message goes into the
+    running turn (the run's streaming input), and nothing stops. Claude Code reads it at its next
+    step: the step that runs (a command, a subagent) finishes first. Tested: a message sent while a
+    subagent read files came after the subagent's report, in the same turn. The page shows it at
+    once as a sent message that waits (`steered` in the answer). Codex and Antigravity take no
+    message during a turn, so for them, and when the turn waits for an answer or the message
+    changes the model, Send now stops the reply, and the queue sends the message when it ends.
+  - Claude Code writes a message that arrives during a turn (Send now, or typed in VS Code or a
+    terminal while it works) as an `attachment` record of type `queued_command` (`commandMode`
+    "prompt", `origin.kind` "human"), not as a user record. The transcript shows it as the person's
+    message, and the index makes it searchable (`queuedPrompt` in `parse.ts`; files indexed before
+    2026-12-18 get it only after an index rebuild).
   Stop pauses the queue. It is in the daemon, not in the browser, so it goes on when the page
   closes; it is saved in `queue.json` next to the index and comes back paused after a restart.
   `POST /run` answers `{session_id, queued}` when the message waits; `POST /sessions/:id/queue`

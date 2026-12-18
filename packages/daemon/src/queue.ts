@@ -6,7 +6,7 @@ import type { Selection } from "./selection.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { interrupt, RunError } from "./runner.ts";
+import { interrupt, stateOf, RunError } from "./runner.ts";
 import { sendInConversation, conversationState, conversationHolder, workingPart } from "./conversation.ts";
 import { DEFAULT_DB_PATH } from "./db.ts";
 import type { Attachment } from "./attach.ts";
@@ -60,7 +60,8 @@ export function enqueue(session_id: string, cwd: string, text: string, attachmen
 }
 
 // The page's actions on one entry or on the whole queue.
-export async function act(session_id: string, op: string, a: { id?: string; text?: string; delta?: number; index?: number; cwd?: string; attachments?: Attachment[] } & Selection): Promise<void> {
+// steered: the message went into the running turn (send_now with Claude Code at work).
+export async function act(session_id: string, op: string, a: { id?: string; text?: string; delta?: number; index?: number; cwd?: string; attachments?: Attachment[] } & Selection): Promise<{ steered?: Entry } | void> {
   let q = queues.get(session_id);
   if (!q && op === "restore" && a.cwd) queues.set(session_id, (q = { entries: [], paused: false, reason: null, sending: false, error: null, cwd: a.cwd, resumeAfterEdit: false }));
   if (!q) throw new QueueError("This session has no queue.");
@@ -116,10 +117,25 @@ export async function act(session_id: string, op: string, a: { id?: string; text
       if (p && !(p.entrypoint === "claude-vscode" && p.status === "idle"))
         throw new QueueError(p.entrypoint === "claude-vscode" ? "Claude Code works on this session in VS Code. Tether cannot stop it there." : "This session is open in a terminal. Close it there first.");
       const [e] = q.entries.splice(i, 1);
+      // Claude Code at work takes the message at its next step (it reads a message that arrives
+      // during its turn, tested 2026-12-18): the step that runs, a subagent too, finishes, and
+      // nothing stops. Codex and Antigravity take no message during a turn, so there the turn stops
+      // and the queue sends the message when it ends.
+      const part = workingPart(session_id);
+      const st = part ? stateOf(part) : null;
+      if (part && st?.busy && !st.asks.length && st.agent === "claude" && (!e.agent || e.agent === "claude")) {
+        changed();
+        try {
+          await sendInConversation({ cwd: q.cwd, session_id, text: e.text, attachments: e.attachments, agent: e.agent, model: e.model });
+          return { steered: e };
+        } catch {
+          // A model change, for example, waits for the turn: it stops, as for the other agents.
+        }
+      }
       q.entries.unshift(e);
       resume(q);
       changed();
-      await interrupt(workingPart(session_id) ?? session_id);
+      await interrupt(part ?? session_id);
       return;
     }
     default:

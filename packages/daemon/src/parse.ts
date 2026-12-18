@@ -21,8 +21,20 @@ export type RecordMeta = {
   entrypoint: string | null;
 };
 
-// Most bytes are attachments and API request blobs; skip them before JSON.parse.
-const WANTED = /"type":"(user|assistant|ai-title|custom-title)"/;
+// Most bytes are attachments and API request blobs; skip them before JSON.parse. A message that the
+// person sent while Claude Code worked is an attachment (queued_command): it is kept.
+const WANTED = /"type":"(user|assistant|ai-title|custom-title|queued_command)"/;
+
+// A message that the person sent while Claude Code was at work (typed in VS Code or a terminal, or
+// Tether's "Send now"): Claude Code reads it at its next step and writes it as an attachment record,
+// not as a user record. Its content (a string, or text and image blocks), or null for other records
+// (task notifications and the like are queued commands too, but not the person's words).
+export function queuedPrompt(r: any): string | any[] | null {
+  const a = r?.type === "attachment" ? r.attachment : null;
+  if (a?.type !== "queued_command" || (a.commandMode ?? "prompt") !== "prompt") return null;
+  if (a.origin?.kind && a.origin.kind !== "human") return null;
+  return typeof a.prompt === "string" || Array.isArray(a.prompt) ? a.prompt : null;
+}
 
 // Wrappers the harness adds around or inside user text. They are not what the person wrote.
 const NOISE_TAGS = [
@@ -58,6 +70,10 @@ export function parseLine(line: string): ParsedRecord {
       return parseUser(r);
     case "assistant":
       return parseAssistant(r);
+    case "attachment": {
+      const prompt = queuedPrompt(r);
+      return prompt ? parseUser({ ...r, type: "user", message: { role: "user", content: prompt } }) : null;
+    }
   }
   return null;
 }

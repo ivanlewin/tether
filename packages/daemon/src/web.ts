@@ -347,8 +347,8 @@ async function post(db: DatabaseSync, req: IncomingMessage, action: RegExpMatchA
     return send(200, { ok: await interrupt(workingPart(id) ?? sid) });
   }
   if (what === "queue") {
-    await queueAct(id, String(body.op), { ...body, attachments: body.op === "restore" ? attachments(body.attachments?.map((x: any) => x?.id)) : undefined });
-    return send(200, queueOf(id));
+    const done = await queueAct(id, String(body.op), { ...body, attachments: body.op === "restore" ? attachments(body.attachments?.map((x: any) => x?.id)) : undefined });
+    return send(200, { ...queueOf(id), ...(done?.steered ? { steered: done.steered } : {}) });
   }
   const answers = body.answers && typeof body.answers === "object" ? (body.answers as Record<string, string>) : undefined;
   const askId = String(body.ask_id);

@@ -6,6 +6,7 @@ import { codexRecord } from "./codex-history.ts";
 import { basename } from "node:path";
 import { describeTool } from "./claude.ts";
 import { FILES_MARK } from "./attach.ts";
+import { queuedPrompt } from "./parse.ts";
 
 export type ToolResult = { text: string; error: boolean; truncated: boolean; images: number };
 
@@ -78,7 +79,7 @@ function add(c: Cache, line: string) {
   // A subagent's own file (subagents.ts) is all sidechain; in a session file a sidechain is not
   // the conversation.
   if (typeof r.uuid !== "string" || (r.isSidechain && !c.path.includes("/subagents/"))) return;
-  const keep = r.type === "user" || r.type === "assistant" || r.type === "system";
+  const keep = r.type === "user" || r.type === "assistant" || r.type === "system" || !!queuedPrompt(r);
   if (!c.recs.has(r.uuid)) c.order.push(r.uuid);
   c.recs.set(r.uuid, {
     uuid: r.uuid,
@@ -139,6 +140,23 @@ function clipInput(input: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+// A user message's content: a string, or text and image blocks.
+function userContent(content: unknown, ts: string | null, id: (i: number) => string): Item[] {
+  if (typeof content === "string") return userText(content, ts, id(0));
+  if (!Array.isArray(content)) return [];
+  let text = "";
+  let images = 0;
+  for (const b of content) {
+    if (b?.type === "text") text += (text ? "\n\n" : "") + b.text;
+    else if (b?.type === "image") images++;
+  }
+  if (!text && !images) return [];
+  const items = userText(text, ts, id(0));
+  if (images && items[0]?.kind === "user") items[0].images = images;
+  else if (images) items.push({ id: id(1), kind: "user", ts, text: "", images });
+  return items;
+}
+
 function itemsOf(rec: Rec, results: Map<string, ToolResult>): Item[] {
   const r = rec.raw;
   if (!r) return [];
@@ -160,6 +178,10 @@ function itemsOf(rec: Rec, results: Map<string, ToolResult>): Item[] {
     }
   }
 
+  // A message sent while Claude Code worked: the person's words, as a user message.
+  const queued = queuedPrompt(r);
+  if (queued) return userContent(queued, ts, id);
+
   if (r.type === "user") {
     const content = r.message?.content;
     if (r.isCompactSummary) {
@@ -167,19 +189,7 @@ function itemsOf(rec: Rec, results: Map<string, ToolResult>): Item[] {
       return [{ id: id(0), kind: "notice", ts, level: "info", text: "Summary of the earlier conversation", detail: text }];
     }
     if (r.isMeta) return [];
-    if (typeof content === "string") return userText(content, ts, id(0));
-    if (!Array.isArray(content)) return [];
-    let text = "";
-    let images = 0;
-    for (const b of content) {
-      if (b?.type === "text") text += (text ? "\n\n" : "") + b.text;
-      else if (b?.type === "image") images++;
-    }
-    if (!text && !images) return [];
-    const items = userText(text, ts, id(0));
-    if (images && items[0]?.kind === "user") items[0].images = images;
-    else if (images) items.push({ id: id(1), kind: "user", ts, text: "", images });
-    return items;
+    return userContent(content, ts, id);
   }
 
   if (r.type === "assistant") {

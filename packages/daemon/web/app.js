@@ -3299,7 +3299,7 @@ async function queueOp(op, args, done) {
     compose();
   }
   if (done) say(done);
-  return true;
+  return j;
 }
 
 function qbutton(kind, label, onclick, disabled) {
@@ -3417,13 +3417,34 @@ function renderQueue() {
     const now = el("button", "qbtn", "Send now");
     now.type = "button";
     now.disabled = !!editing || !canSendNow();
-    now.title = canSendNow() ? (run?.busy ? "Stop the reply and send this message next" : "Send this message next") : "Tether cannot stop Claude Code in VS Code or in a terminal";
-    now.onclick = () => queueOp("send_now", { id: e.id }, run?.busy ? "Stopping the reply. This message goes next" : "Sending this message next");
+    now.title = canSendNow() ? (steers() ? "Send it now: Claude reads it at its next step, and nothing stops" : run?.busy ? "Stop the reply and send this message next" : "Send this message next") : "Tether cannot stop Claude Code in VS Code or in a terminal";
+    now.onclick = async () => {
+      const j = await queueOp("send_now", { id: e.id }, steers() ? "Sent. Claude reads it at its next step" : run?.busy ? "Stopping the reply. This message goes next" : "Sending this message next");
+      if (j?.steered) showSteered(j.steered);
+    };
     row.append(t, acts, now);
     list.appendChild(row);
   });
   parts.push(list);
   box.replaceChildren(...parts);
+}
+
+// "Send now" while Claude Code works: the message goes into the running turn (queue.ts), and Claude
+// reads it at its next step; nothing stops. Codex and Antigravity cannot take it, so their turn stops.
+function steers() {
+  return !!run?.busy && !run.asks?.length && (run.agent ?? "claude") === "claude";
+}
+
+// A message sent into the running turn: shown at once, as a sent message that waits, until the
+// transcript has it (Claude Code writes it when it reads it).
+function showSteered(e) {
+  const bubble = userMessage(e.text, [], (e.attachments ?? []).map((a) => ({ name: a.name })));
+  bubble.classList.add("pending");
+  bubble.title = "Claude reads this message at its next step";
+  pending.push({ text: e.text, node: bubble });
+  conv.appendChild(bubble);
+  stampDays();
+  scroller.scrollTop = scroller.scrollHeight;
 }
 
 const toastTimers = {};
