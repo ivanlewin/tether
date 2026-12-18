@@ -20,6 +20,7 @@ import { VOICE_MARK } from "./transcript.ts";
 import { enqueue } from "./queue.ts";
 import { selectionOf, type Selection } from "./selection.ts";
 import { MacAudio } from "./macaudio.ts";
+import { recordVoice } from "./spend.ts";
 import { saveAttachment, type Attachment } from "./attach.ts";
 
 const LIVE_MODEL = process.env.TETHER_LIVE_MODEL ?? "gpt-live-1.2";
@@ -138,6 +139,12 @@ export class Talk {
   private frameWaits = new Map<number, (jpeg: Buffer | null) => void>();
   // Delegations are handled one at a time, in order.
   private chain: Promise<void> = Promise.resolve();
+  // The OpenAI spend meter (spend.ts): GPT-Live's billed seconds (null until it gives them), and the
+  // time with a shared screen (video costs more).
+  private startedAt = Date.now();
+  private usageSeconds: number | null = null;
+  private videoSeconds = 0;
+  private screenSince: number | null = null;
 
   constructor(target: TalkTarget) {
     this.target = resolveTarget(target);
@@ -244,7 +251,12 @@ export class Talk {
         // The page shows GPT-Live's errors from its own data channel.
         console.error(`talk ${this.id}: GPT-Live: ${e.error?.message ?? JSON.stringify(e)}`);
         break;
+      case "session.usage.updated":
+        this.meter(e.usage);
+        break;
       case "session.closed":
+        this.meter(e.usage);
+        if (e.usage) this.log(`usage: ${JSON.stringify(e.usage)}`);
         this.end(`The voice session ended (${e.reason ?? "closed"}).`);
         break;
     }
@@ -394,6 +406,11 @@ export class Talk {
   setScreen(on: boolean, label?: string) {
     if (this.screen === on) return;
     this.screen = on;
+    if (on) this.screenSince = Date.now();
+    else if (this.screenSince) {
+      this.videoSeconds += (Date.now() - this.screenSince) / 1000;
+      this.screenSince = null;
+    }
     this.log(on ? `screen shared${label ? ` (${clip(label, 80)})` : ""}` : "screen no longer shared");
     if (!on) for (const done of this.frameWaits.values()) done(null);
     this.sideband.thinking(
@@ -443,9 +460,18 @@ export class Talk {
     for (const c of this.clients) c.write(sse(w));
   }
 
+  // GPT-Live's usage is cumulative (usage.seconds). Before it gives any, the time since the press.
+  private meter(usage?: { seconds?: unknown }) {
+    if (typeof usage?.seconds === "number") this.usageSeconds = Math.max(this.usageSeconds ?? 0, usage.seconds);
+    const video = this.videoSeconds + (this.screenSince ? (Date.now() - this.screenSince) / 1000 : 0);
+    recordVoice(`voice:${this.id}`, LIVE_MODEL, this.startedAt, this.usageSeconds ?? (Date.now() - this.startedAt) / 1000, video);
+  }
+
   end(reason = "Ended.") {
     if (this.ended) return;
     this.ended = true;
+    // A session that did not start costs nothing.
+    if (this.live_id || this.usageSeconds !== null) this.meter();
     this.sideband.close();
     this.mac?.close();
     // The run stays: a running turn finishes, and the person can go on by text.

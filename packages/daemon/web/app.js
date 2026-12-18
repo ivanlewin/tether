@@ -322,11 +322,83 @@ newBtn.onclick = (e) => { e.stopPropagation(); menu(false); newMenuOpen(newMenu.
 newMenu.onclick = (e) => e.stopPropagation();
 filterBtn.addEventListener("click", () => newMenuOpen(false));
 
-document.addEventListener("click", () => { if (!filterMenu.hidden) menu(false); if (!newMenu.hidden) newMenuOpen(false); });
+// --- OpenAI spend ----------------------------------------------------------------------------------
+// What Tether's own calls with the OpenAI key cost (voice, read aloud, dictation), as the daemon
+// counts them (spend.ts). The foot of the sidebar shows this month; a click shows more.
+const spendBtn = $("spendBtn"), spendPanel = $("spendPanel");
+let spend = null;
+const FEATURE_NAMES = { voice: "Voice", read_aloud: "Read aloud", dictation: "Dictation" };
+function usd(v) {
+  if (!v) return "$0.00";
+  if (v < 0.01) return "<$0.01";
+  return "$" + v.toFixed(2);
+}
+function minutes(sec) {
+  return sec < 60 ? `${Math.round(sec)} s` : `${Math.round(sec / 60)} min`;
+}
+async function loadSpend() {
+  try {
+    const r = await fetch("/spend");
+    if (!r.ok) return;
+    spend = await r.json();
+  } catch { return; }
+  const month = spend.periods.find((p) => p.key === "month");
+  spendBtn.hidden = false;
+  spendBtn.replaceChildren(el("span", null, "OpenAI this month"), el("span", "amt", usd(month.total.usd)));
+  if (!spendPanel.hidden) paintSpend();
+}
+function paintSpend() {
+  if (!spend) return;
+  const row = (label, value, sub) => {
+    const r = el("div", "sp-row");
+    r.append(el("span", null, label));
+    if (sub) r.append(el("span", "sub", sub));
+    r.append(el("span", "n", value));
+    return r;
+  };
+  const month = spend.periods.find((p) => p.key === "month");
+  const max = Math.max(...spend.days.map((d) => d.usd), 0.0001);
+  const bars = el("div", "sp-bars");
+  for (const d of spend.days) {
+    const i = el("i", d.usd > 0 ? "on" : null);
+    i.style.height = `${Math.max(2, (d.usd / max) * 40)}px`;
+    i.title = `${d.day}: ${usd(d.usd)}`;
+    bars.append(i);
+  }
+  const since = spend.since ? new Date(spend.since).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "now (nothing yet)";
+  const note = el("div", "sp-note");
+  const link = el("a", null, "OpenAI's usage page");
+  link.href = "https://platform.openai.com/usage";
+  link.target = "_blank";
+  link.rel = "noopener";
+  note.append(`Counted by Tether since ${since}, at OpenAI's list prices (voice at the active rate, so at most a little high). Calls before that, and the exact bill: `, link, ".");
+  spendPanel.replaceChildren(
+    el("h3", null, "OpenAI spend"),
+    ...spend.periods.map((p) => row(p.label, usd(p.total.usd))),
+    el("div", "sp-h", "This month"),
+    ...Object.entries(FEATURE_NAMES).map(([k, name]) => row(name, usd(month.by[k]?.usd ?? 0), month.by[k]?.count ? minutes(month.by[k].seconds) : null)),
+    el("div", "sp-h", "Last 30 days"),
+    bars,
+    note,
+  );
+}
+function spendOpen(open) {
+  spendPanel.hidden = !open;
+  spendBtn.setAttribute("aria-expanded", String(open));
+  if (open) { paintSpend(); loadSpend(); }
+}
+spendBtn.onclick = (e) => { e.stopPropagation(); spendOpen(spendPanel.hidden); };
+spendPanel.onclick = (e) => e.stopPropagation();
+loadSpend();
+setInterval(() => { if (!document.hidden) loadSpend(); }, 60_000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) loadSpend(); });
+
+document.addEventListener("click", () => { if (!filterMenu.hidden) menu(false); if (!newMenu.hidden) newMenuOpen(false); if (!spendPanel.hidden) spendOpen(false); });
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (!filterMenu.hidden) { menu(false); filterBtn.focus(); }
   if (!newMenu.hidden) { newMenuOpen(false); newBtn.focus(); }
+  if (!spendPanel.hidden) { spendOpen(false); spendBtn.focus(); }
 });
 
 function renderGroups() {
@@ -2631,8 +2703,8 @@ function paintDictate() {
   b.disabled = st === "work" || (!st && voiceOn());
 }
 
-async function dictPost(path, body, type) {
-  const r = await fetch(path, { method: "POST", headers: { "x-tether": "1", ...(type ? { "content-type": type } : {}) }, body });
+async function dictPost(path, body, type, seconds) {
+  const r = await fetch(path, { method: "POST", headers: { "x-tether": "1", ...(type ? { "content-type": type } : {}), ...(seconds ? { "x-seconds": String(seconds) } : {}) }, body });
   return readApiResponse(r, "Dictation failed");
 }
 
@@ -2650,6 +2722,7 @@ function startDictation() {
         d.rec = new MediaRecorder(d.stream);
         d.rec.ondataavailable = (e) => e.data.size && d.chunks.push(e.data);
         d.rec.start();
+        d.recAt = Date.now();
       }
       d.timer = setTimeout(() => dict === d && stopDictation(), MAX_DICTATION_MS);
     } catch (e) {
@@ -2691,7 +2764,8 @@ async function stopDictation(cancel = false) {
         d.rec.stop();
       });
       release();
-      j = await dictPost("/transcribe", blob, blob.type || "audio/webm");
+      // The length, for the OpenAI spend meter.
+      j = await dictPost("/transcribe", blob, blob.type || "audio/webm", d.recAt ? (Date.now() - d.recAt) / 1000 : 0);
     }
     if (dict !== d) return; // the person moved on (another session, voice mode)
     if (j.text) insertWords(j.text);

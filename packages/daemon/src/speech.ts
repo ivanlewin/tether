@@ -3,6 +3,8 @@
 // audio. The page sends a long reply in parts (web/app.js readAloud).
 import { readKey } from "./voice.ts";
 import { VOICES, DEFAULT_VOICE } from "./talk.ts";
+import { randomUUID } from "node:crypto";
+import { recordSpeech, mp3Seconds } from "./spend.ts";
 
 const MODEL = process.env.TETHER_SPEECH_MODEL ?? "gpt-4o-mini-tts";
 // The API's own limit for one request.
@@ -40,5 +42,43 @@ export async function speech(text: unknown, voice: unknown, signal: AbortSignal)
     const body = (await res.json().catch(() => ({}))) as any;
     throw new SpeechError("upstream", `OpenAI could not read the reply aloud: ${body?.error?.message ?? `HTTP ${res.status}`}`);
   }
-  return res.body;
+  return metered(res.body, text);
+}
+
+// The audio passes through unchanged; at its end (or when the page stops it) its length goes to
+// the spend meter (spend.ts). Without a frame header, 150 words a minute.
+function metered(body: ReadableStream<Uint8Array>, text: string): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  const ref = `speech:${randomUUID()}`;
+  let head = new Uint8Array(0);
+  let bytes = 0;
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    const words = text.split(/\s+/).filter(Boolean).length;
+    const seconds = bytes ? (mp3Seconds(head, bytes) ?? (words / 150) * 60) : 0;
+    recordSpeech(ref, MODEL, text.length, seconds);
+  };
+  return new ReadableStream<Uint8Array>({
+    async pull(c) {
+      try {
+        const r = await reader.read();
+        if (r.done) {
+          finish();
+          return c.close();
+        }
+        if (head.length < 4096) head = Buffer.concat([head, r.value]).subarray(0, 4096);
+        bytes += r.value.length;
+        c.enqueue(r.value);
+      } catch (e) {
+        finish();
+        c.error(e);
+      }
+    },
+    cancel(why) {
+      finish();
+      return reader.cancel(why);
+    },
+  });
 }

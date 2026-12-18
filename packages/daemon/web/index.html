@@ -40,6 +40,10 @@
     <input id="q" type="search" placeholder="Search all sessions" autocomplete="off" spellcheck="false">
   </label>
   <nav id="groups" aria-label="Sessions"></nav>
+  <div class="side-foot">
+    <button type="button" id="spendBtn" class="spend-btn" aria-haspopup="dialog" aria-expanded="false" title="What Tether's calls with your OpenAI key cost" hidden></button>
+    <div id="spendPanel" class="spend-panel" role="dialog" aria-label="OpenAI spend" hidden></div>
+  </div>
 </aside>
 
 <div id="main">

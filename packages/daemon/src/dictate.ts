@@ -4,6 +4,8 @@
 // there the daemon records with the Mac's (macaudio.ts). The key stays in the daemon (voice.ts).
 import { readKey } from "./voice.ts";
 import { MacAudio } from "./macaudio.ts";
+import { randomUUID } from "node:crypto";
+import { recordTranscription } from "./spend.ts";
 
 const MODEL = process.env.TETHER_TRANSCRIBE_MODEL ?? "gpt-transcribe";
 // The API's limit for one file.
@@ -21,7 +23,8 @@ export class DictateError extends Error {
 }
 
 // The words in the audio. type: the file's MIME type (audio/webm, audio/mp4, audio/wav…).
-export async function transcribe(audio: Buffer, type: string): Promise<string> {
+// seconds: the recording's length, for the spend meter (spend.ts), when OpenAI gives none.
+export async function transcribe(audio: Buffer, type: string, seconds?: number): Promise<string> {
   if (!audio.length) throw new DictateError("bad_request", "No audio.");
   if (audio.length > MAX_AUDIO) throw new DictateError("bad_request", "The recording is too long.");
   const key = await readKey();
@@ -43,6 +46,8 @@ export async function transcribe(audio: Buffer, type: string): Promise<string> {
   });
   const body = (await res.json().catch(() => ({}))) as any;
   if (!res.ok) throw new DictateError("upstream", `OpenAI could not transcribe the recording: ${body?.error?.message ?? `HTTP ${res.status}`}`);
+  const billed = body?.usage?.type === "duration" && typeof body.usage.seconds === "number" ? body.usage.seconds : null;
+  recordTranscription(`dictation:${randomUUID()}`, MODEL, billed ?? (seconds && seconds > 0 ? seconds : audio.length / 4000)); // else about 32 kbit/s
   return typeof body.text === "string" ? body.text.trim() : "";
 }
 
@@ -99,7 +104,7 @@ export async function stopMacDictation(): Promise<string> {
   clearTimeout(r.timer);
   r.mic.close();
   if (r.ended && !r.bytes) throw new DictateError("mic", r.ended);
-  return transcribe(wav(Buffer.concat(r.chunks, r.bytes)), "audio/wav");
+  return transcribe(wav(Buffer.concat(r.chunks, r.bytes)), "audio/wav", r.bytes / (RATE * 2));
 }
 
 export function cancelMacDictation() {

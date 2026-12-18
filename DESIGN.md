@@ -121,7 +121,24 @@ Read the way Orca reads it (github.com/stablyai/orca, MIT, `src/main/rate-limits
 - Not done yet: Orca's passive Claude source, a statusline script that receives `rate_limits` from
   Claude Code ≥ 2.1.80. It needs a terminal session; the VS Code panel does not run statuslines.
 
-## Renaming a session
+## OpenAI spend
+
+What Tether's own calls with the OpenAI key cost: voice (GPT-Live), read aloud (`gpt-4o-mini-tts`)
+and dictation (`gpt-transcribe`). The key cannot read OpenAI's costs API (it lacks the
+`api.usage.read` scope), so `spend.ts` counts each call and prices it with OpenAI's list prices
+(read 2026-12-18). Rows are in the `openai_spend` table, kept across index rebuilds. Counting
+started on 2026-12-18; earlier calls are only on OpenAI's usage page.
+
+- Voice: `session.usage.updated` and `session.closed` give the billed `usage.seconds` (cumulative).
+  All seconds are priced at the active rate ($0.05/min; standby is $0.02/min), plus $0.02/min of
+  video while the screen is shared. A session with no usage event is priced by its time from the
+  press to the end. `session.closed` writes its raw `usage` to the log.
+- Read aloud: text tokens (characters / 4) and audio tokens (1250 a minute; the length comes from
+  the MP3's bytes and its bitrate).
+- Dictation: OpenAI's `usage.seconds` when it gives it, else the recording's length.
+- `GET /spend`: today, last 7 days, this month and all time, by feature, and 30 days. The web app
+  shows this month at the foot of the sidebar; a click opens the details.
+
 
 `POST /sessions/:id/rename {title}` appends `{"type":"custom-title","sessionId","customTitle"}`,
 the record that Claude Code's own rename writes; the newest one wins in Claude's panel too. The name is
@@ -159,6 +176,7 @@ web form cannot write.
 | `GET /groups?q=`               | `{groups, archived}`: repos, subgroups, sessions              |
 | `GET /resolve?cwd=`            | `{repo_root, worktree, branch}` for a folder                  |
 | `GET /usage?refresh=1`         | Claude and Codex limits                                       |
+| `GET /spend`                   | OpenAI spend that Tether counted (see "OpenAI spend")         |
 | `GET /voice?cwd=&session=`     | the voice page                                                |
 | `GET /talk/targets`            | folders that exist, with their recent sessions (`running`)    |
 | `GET /talk/:id/events`         | SSE: Claude Code's side of a voice conversation               |

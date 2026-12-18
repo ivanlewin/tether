@@ -10,6 +10,7 @@ import { resolveRepos, resolvePath } from "./repo.ts";
 import { moveSession, renameSession, trashSession, MoveError } from "./move.ts";
 import { setArchived } from "./archive.ts";
 import { getUsage } from "./usage.ts";
+import { configureSpend, spendSummary } from "./spend.ts";
 import { Talk, getTalk, prepareTalk, VOICES, DEFAULT_VOICE, type TalkTarget } from "./talk.ts";
 import { LiveError, warmLive } from "./gptlive.ts";
 import { handleWeb } from "./web.ts";
@@ -67,6 +68,7 @@ async function readJson(req: IncomingMessage): Promise<any> {
 
 export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
   configureSelection(db);
+  configureSpend(db);
   configureConversations(db);
   loadQueues();
   const server = createServer(async (req, res) => {
@@ -188,6 +190,7 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
         if (!talk) return send(404, { error: "not_found" });
         return talk.subscribe(res, Number(req.headers["last-event-id"] ?? 0) || 0);
       }
+      if (url.pathname === "/spend") return send(200, spendSummary());
       if (url.pathname === "/usage") {
         return send(200, { providers: await getUsage(url.searchParams.get("refresh") === "1") });
       }

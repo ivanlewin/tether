@@ -40,6 +40,23 @@ button { font: inherit; color: inherit; }
 .search input { border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; font-size: 13.5px; padding: 7px 0; width: 100%; }
 .search:focus-within { border-color: var(--accent); }
 #groups { overflow-y: auto; padding: 0 6px 24px; flex: 1; }
+/* OpenAI spend: a line at the foot of the sidebar, and its panel (spend.ts). */
+.side-foot { position: relative; border-top: 1px solid var(--line); padding: 6px 8px; }
+.spend-btn { width: 100%; display: flex; align-items: center; gap: 8px; border: 0; background: transparent; border-radius: 8px; padding: 6px 8px; cursor: pointer; font-size: 12.5px; color: var(--muted); text-align: left; }
+.spend-btn:hover, .spend-btn[aria-expanded=true] { background: var(--hover); color: var(--fg); }
+.spend-btn .amt { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--fg); font-weight: 550; }
+.spend-panel { position: absolute; bottom: calc(100% + 4px); left: 8px; right: 8px; z-index: 20; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; box-shadow: 0 8px 24px rgba(0,0,0,0.12); font-size: 13px; }
+.spend-panel h3 { margin: 0 0 8px; font-size: 13px; font-weight: 650; }
+.spend-panel .sp-row { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; }
+.spend-panel .sp-row span:first-child { flex: 1; color: var(--muted); }
+.spend-panel .sp-row .n { font-variant-numeric: tabular-nums; }
+.spend-panel .sp-row .sub { font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.spend-panel .sp-h { margin: 10px 0 2px; font-size: 11.5px; font-weight: 600; color: var(--faint); text-transform: uppercase; letter-spacing: 0.04em; }
+.spend-panel .sp-bars { display: flex; align-items: flex-end; gap: 2px; height: 40px; margin: 8px 0 2px; }
+.spend-panel .sp-bars i { flex: 1; min-height: 2px; border-radius: 2px 2px 0 0; background: var(--sel); }
+.spend-panel .sp-bars i.on { background: var(--accent); }
+.spend-panel .sp-note { margin-top: 10px; font-size: 11.5px; line-height: 1.45; color: var(--faint); }
+.spend-panel .sp-note a { color: var(--muted); }
 .group > .ghead {
   display: flex; align-items: center; gap: 6px; padding: 12px 10px 4px; font-size: 11.5px; font-weight: 650;
   letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); cursor: pointer; user-select: none;

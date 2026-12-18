@@ -117,7 +117,7 @@ export function handleWeb(db: DatabaseSync, req: IncomingMessage, res: ServerRes
           if (size > MAX_AUDIO) throw new DictateError("bad_request", "The recording is too long.");
           chunks.push(chunk);
         }
-        send(200, { text: await transcribe(Buffer.concat(chunks), String(req.headers["content-type"] ?? "audio/webm")) });
+        send(200, { text: await transcribe(Buffer.concat(chunks), String(req.headers["content-type"] ?? "audio/webm"), Number(req.headers["x-seconds"]) || undefined) });
       })().catch(dictateFailed);
       return true;
     }
