@@ -10,8 +10,8 @@ import { resolveRepos, resolvePath } from "./repo.ts";
 import { moveSession, renameSession, trashSession, MoveError } from "./move.ts";
 import { setArchived } from "./archive.ts";
 import { getUsage } from "./usage.ts";
-import { Talk, getTalk, VOICES, DEFAULT_VOICE } from "./talk.ts";
-import { LiveError } from "./gptlive.ts";
+import { Talk, getTalk, prepareTalk, VOICES, DEFAULT_VOICE, type TalkTarget } from "./talk.ts";
+import { LiveError, warmLive } from "./gptlive.ts";
 import { handleWeb } from "./web.ts";
 import { CODEX_SESSIONS, codexId } from "./codex-history.ts";
 import { AGY_DIR } from "./agy.ts";
@@ -101,27 +101,52 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
           if (e instanceof MoveError) return send(409, { error: e.code, message: e.message });
           throw e;
         }
-        if (url.pathname === "/talk") {
-          // native: the Mac's microphone and speaker (the VS Code tab), instead of the page's WebRTC.
-          if ((typeof body.sdp !== "string" && body.native !== true) || typeof body.cwd !== "string") return send(400, { error: "bad_request", message: "cwd, and sdp or native, are required." });
-          let talk: Talk | undefined;
+        // Before the person presses the mic (Instant Connect): with an SDP offer, a connection ticket
+        // for this conversation; with native, an open WebSocket for the Mac audio. Neither costs.
+        if (url.pathname === "/talk/prepare") {
+          if (body.native === true) {
+            warmLive();
+            return send(200, { ok: true });
+          }
+          if (typeof body.sdp !== "string" || typeof body.cwd !== "string") return send(400, { error: "bad_request", message: "cwd and sdp, or native, are required." });
           try {
-            const selected = validateSelection(body);
-            talk = new Talk({ ...selected, cwd: body.cwd, session_id: typeof body.session_id === "string" ? body.session_id : undefined, title: typeof body.title === "string" ? body.title : undefined, voice: typeof body.voice === "string" ? body.voice : undefined });
-            return send(200, await talk.start(body.native === true ? null : body.sdp));
+            return send(200, await prepareTalk({ ...validateSelection(body), ...talkTarget(body) }, body.sdp));
           } catch (e) {
-            // A start that failed is not a live voice.
-            talk?.end(e instanceof Error ? e.message : String(e));
             const code = e instanceof LiveError ? e.code : "talk_failed";
             return send(code === "no_key" ? 409 : 502, { error: code, message: e instanceof Error ? e.message : String(e) });
           }
         }
+        if (url.pathname === "/talk") {
+          // native: the Mac's microphone and speaker (the VS Code tab), instead of the page's WebRTC.
+          // prepared: a ticket from /talk/prepare, whose answer the page applies itself.
+          const how = body.native === true ? { native: true as const } : typeof body.prepared === "string" ? { prepared: body.prepared } : typeof body.sdp === "string" ? { sdp: body.sdp } : null;
+          if (!how || typeof body.cwd !== "string") return send(400, { error: "bad_request", message: "cwd, and sdp, prepared or native, are required." });
+          let talk: Talk | undefined;
+          try {
+            talk = new Talk({ ...validateSelection(body), ...talkTarget(body) });
+            return send(200, await talk.start(how));
+          } catch (e) {
+            // A start that failed is not a live voice.
+            talk?.end(e instanceof Error ? e.message : String(e));
+            const code = e instanceof LiveError ? e.code : "talk_failed";
+            return send(code === "no_key" || code === "stale_ticket" ? 409 : 502, { error: code, message: e instanceof Error ? e.message : String(e) });
+          }
+        }
         // Answers and Stop go to the session (web.ts); the voice only ends here.
-        const t = url.pathname.match(/^\/talk\/([0-9a-f-]{36})\/(close|mute)$/);
+        const t = url.pathname.match(/^\/talk\/([0-9a-f-]{36})\/(close|mute|attach)$/);
         if (t) {
           const talk = getTalk(t[1]);
           if (!talk) return send(404, { error: "not_found" });
           if (t[2] === "mute") return send(200, { ok: talk.mute(body.muted === true) });
+          if (t[2] === "attach") {
+            if (typeof body.live_id !== "string" || !/^live_[A-Za-z0-9_-]{8,200}$/.test(body.live_id)) return send(400, { error: "bad_request", message: "live_id is required." });
+            try {
+              await talk.attach(body.live_id);
+              return send(200, { ok: true });
+            } catch (e) {
+              return send(409, { error: "attach_failed", message: e instanceof Error ? e.message : String(e) });
+            }
+          }
           talk.end("The person ended the conversation.");
           return send(200, { ok: true });
         }
@@ -202,4 +227,10 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
 function num(v: string | null): number | undefined {
   const n = v === null ? NaN : Number(v);
   return Number.isFinite(n) ? n : undefined;
+}
+
+// The conversation that a voice request names (without the agent and model: validateSelection).
+function talkTarget(body: any): Pick<TalkTarget, "cwd" | "session_id" | "title" | "voice"> {
+  const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+  return { cwd: body.cwd, session_id: str(body.session_id), title: str(body.title), voice: str(body.voice) };
 }

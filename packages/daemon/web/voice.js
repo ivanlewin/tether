@@ -36,14 +36,25 @@ function post(path, body) {
 export async function startVoice({ cwd, session_id, title, native, agent, model }, h) {
   if (v) return;
   hooks = h;
+  clearTimeout(prepTimer);
   const me = (v = { session_id: session_id ?? null, native: !!native, meters: [], speaking: false, muted: false, level: 0, caption: { who: null, text: "" } });
   show("connecting");
   hooks.onChange?.();
   if (native) return startNative(me, { cwd, session_id, title, agent, model });
+  const target = { cwd, session_id: session_id ?? undefined, title, agent, model, voice: chosenVoice() ?? undefined };
+  const ready = takePrep(target);
+  const micAsked = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  micAsked.catch(() => {});
   try {
-    me.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    if (ready && (await startPrepared(me, ready, micAsked, target))) return;
+  } catch (e) {
+    return finish(e.message || String(e), true);
+  }
+  if (v !== me) return;
+  try {
+    me.mic = await micAsked;
   } catch {
-    return finish("The browser did not give access to the microphone. Allow it for this page, then try again.", true);
+    return finish(MIC_DENIED, true);
   }
   try {
     const pc = (me.pc = new RTCPeerConnection());
@@ -62,7 +73,7 @@ export async function startVoice({ cwd, session_id, title, native, agent, model 
     me.dc.onmessage = (m) => onLive(me, JSON.parse(m.data));
     await pc.setLocalDescription(await pc.createOffer());
     await iceDone(pc);
-    const r = await post("/talk", { sdp: pc.localDescription.sdp, cwd, session_id: session_id ?? undefined, title, agent, model, voice: chosenVoice() ?? undefined });
+    const r = await post("/talk", { sdp: pc.localDescription.sdp, ...target });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.message || `The daemon returned ${r.status}.`);
     if (v !== me) return post(`/talk/${j.talk_id}/close`);
@@ -72,6 +83,149 @@ export async function startVoice({ cwd, session_id, title, native, agent, model 
   } catch (e) {
     finish(e.message || String(e), true);
   }
+}
+
+const MIC_DENIED = "The browser did not give access to the microphone. Allow it for this page, then try again.";
+
+// Instant Connect: the connection that prepareVoice made. The page applies its answer at once (no
+// request to OpenAI waits), and the microphone joins the connection when the browser gives it.
+// false: the daemon refused the ticket (another conversation); the press then connects as before.
+async function startPrepared(me, p, micAsked, target) {
+  const { pc, dc, sender } = p;
+  me.pc = pc;
+  me.dc = dc;
+  me.prepared = true;
+  me.audio = new Audio();
+  me.audio.autoplay = true;
+  pc.ontrack = (e) => {
+    me.audio.srcObject = e.streams[0];
+    meter(me, e.streams[0], "remote");
+  };
+  pc.onconnectionstatechange = () => {
+    if (v === me && ["failed", "closed"].includes(pc.connectionState)) finish("The voice connection ended.", true);
+  };
+  dc.onmessage = (m) => onLive(me, JSON.parse(m.data));
+  const r = await post("/talk", { prepared: p.prep_id, ...target });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 409 && j.error === "stale_ticket") {
+    pc.close();
+    me.pc = me.dc = null;
+    me.prepared = false;
+    return false;
+  }
+  if (!r.ok) throw new Error(j.message || `The daemon returned ${r.status}.`);
+  if (v !== me) {
+    post(`/talk/${j.talk_id}/close`);
+    return true;
+  }
+  me.talkId = j.talk_id;
+  listen(me);
+  await pc.setRemoteDescription({ type: "answer", sdp: p.answer });
+  let mic;
+  try {
+    mic = await micAsked;
+  } catch {
+    finish(MIC_DENIED, true);
+    return true;
+  }
+  if (v !== me) {
+    mic.getTracks().forEach((t) => t.stop());
+    return true;
+  }
+  me.mic = mic;
+  const track = mic.getAudioTracks()[0];
+  track.enabled = !me.muted;
+  await sender.replaceTrack(track);
+  meter(me, mic, "mic");
+  return true;
+}
+
+// The daemon attaches to the session when the page knows its id (session.started).
+function attachPrepared(me, live_id) {
+  if (!me.prepared || me.attached || !me.talkId) return;
+  me.attached = true;
+  post(`/talk/${me.talkId}/attach`, { live_id })
+    .then(async (r) => {
+      if (!r.ok && v === me) finish((await r.json().catch(() => ({}))).message || "The voice could not reach Claude Code.", true);
+    })
+    .catch(() => v === me && finish("The voice could not reach Claude Code.", true));
+}
+
+// --- Instant Connect -----------------------------------------------------------------------------
+// Before the person presses the mic, the page makes its WebRTC offer, and the daemon gets a
+// connection ticket for it (POST /talk/prepare). A ticket costs nothing until it is used and lasts
+// 5 hours. In the VS Code tab (native), the daemon opens GPT-Live's WebSocket instead.
+
+const PREP_MS = 30 * 60_000;
+let prep = null; // { key, at, pc, dc, sender, pending, prep_id, answer, expires_at }
+let prepTimer = null;
+let lastTarget = null;
+let warmedAt = 0;
+let failedAt = 0;
+
+// The parts of a target that change the GPT-Live session (talk.ts, targetKey).
+const keyOf = (t) => JSON.stringify([t.cwd, t.session_id ?? null, t.title ?? null, t.agent ?? null, chosenVoice() ?? null]);
+
+// target: what the mic would start now ({ cwd, session_id, title, agent, model, native }).
+export function prepareVoice(target) {
+  lastTarget = target?.cwd ? target : null;
+  clearTimeout(prepTimer);
+  if (!v && lastTarget) prepTimer = setTimeout(() => prepareNow(lastTarget), 800);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") prepareVoice(lastTarget);
+});
+
+async function prepareNow(t) {
+  if (v || document.visibilityState !== "visible" || Date.now() - failedAt < 60_000) return;
+  if (t.native) {
+    if (Date.now() - warmedAt < 60_000) return;
+    warmedAt = Date.now();
+    return void post("/talk/prepare", { native: true }).catch(() => {});
+  }
+  if (typeof RTCPeerConnection === "undefined") return;
+  const key = keyOf(t);
+  // A fresh one after PREP_MS: the offer's network addresses can change (another Wi-Fi).
+  if (prep?.key === key && (prep.pending || (prep.expires_at * 1000 > Date.now() + 10 * 60_000 && Date.now() - prep.at < PREP_MS))) return;
+  dropPrep();
+  const mine = (prep = { key, pending: true, at: Date.now() });
+  try {
+    const pc = (mine.pc = new RTCPeerConnection());
+    // Audio in the offer, without the microphone: the browser asks for it only on the press.
+    mine.sender = pc.addTransceiver("audio").sender;
+    mine.dc = pc.createDataChannel("oai-events");
+    await pc.setLocalDescription(await pc.createOffer());
+    await iceDone(pc);
+    if (prep !== mine) return;
+    const r = await post("/talk/prepare", { sdp: pc.localDescription.sdp, cwd: t.cwd, session_id: t.session_id ?? undefined, title: t.title, agent: t.agent, model: t.model, voice: chosenVoice() ?? undefined });
+    const j = await r.json().catch(() => ({}));
+    if (prep !== mine) return;
+    if (!r.ok) throw new Error(j.message);
+    Object.assign(mine, { pending: false, prep_id: j.prep_id, answer: j.sdp, expires_at: j.expires_at });
+  } catch {
+    // The press then connects as before.
+    failedAt = Date.now();
+    if (prep === mine) dropPrep();
+  }
+}
+
+function dropPrep() {
+  try {
+    prep?.pc?.close();
+  } catch {}
+  prep = null;
+}
+
+// The prepared connection, when it fits this target; otherwise none (and it is closed).
+function takePrep(t) {
+  const p = prep;
+  prep = null;
+  if (p && !p.pending && p.key === keyOf(t) && p.expires_at * 1000 > Date.now() + 60_000 && Date.now() - p.at < PREP_MS && p.pc.signalingState === "have-local-offer") return p;
+  try {
+    p?.pc?.close();
+  } catch {}
+  return null;
 }
 
 async function startNative(me, { cwd, session_id, title, agent, model }) {
@@ -148,6 +302,7 @@ function onLive(me, e) {
   if (v !== me) return;
   switch (e.type) {
     case "session.started":
+      attachPrepared(me, e.session?.id);
       show("listening");
       break;
     case "session.input_transcript.delta":

@@ -3,7 +3,7 @@ import { createModelPicker } from "/web/model-picker.js";
 import { readApiResponse } from "/web/api.js";
 import { markdown, codeBlock, copyText } from "/web/md.js";
 import { richText, tidyPaste } from "/web/editor.js";
-import { startVoice, stopVoice, voiceOn, voiceSession, toggleMute, chosenVoice, chooseVoice } from "/web/voice.js";
+import { startVoice, stopVoice, voiceOn, voiceSession, toggleMute, chosenVoice, chooseVoice, prepareVoice } from "/web/voice.js";
 
 const $ = (id) => document.getElementById(id);
 // Inside the VS Code tab (packages/vscode/src/app.ts). The page does not reload when it moves
@@ -1176,6 +1176,8 @@ function compose() {
   talk.setAttribute("aria-pressed", String(voiceOn()));
   talk.disabled = !voiceOn() && (!!held || !(newCwd || sess?.cwd || startedIn));
   talk.title = voiceOn() ? "End the voice" : "Talk (voice mode)";
+  // The connection for the mic, made before the press (voice.js, Instant Connect).
+  prepareVoice(voiceOn() || talk.disabled ? null : voiceTarget());
   paintDictate();
   if (!held && !$("status").classList.contains("error")) setStatus(run?.asks?.length ? `${agentName()} waits for your answer.` : "");
   updateWorking();
@@ -2558,10 +2560,15 @@ $("vwhere").onclick = () => {
   else newSession(vt.cwd, true);
 };
 
+// The conversation that the mic would talk to now.
+function voiceTarget() {
+  return { session_id: newCwd ? null : current, cwd: newCwd || sess?.cwd || startedIn, title: sess?.title, ...selection(), native: EMBED === "vscode" };
+}
+
 // target: the conversation to talk to (a restart with another voice keeps the voice's own).
 function talk(target) {
   if (voiceOn() && !target) return stopVoice();
-  const t = target ?? { session_id: newCwd ? null : current, cwd: newCwd || sess?.cwd || startedIn, title: sess?.title, ...selection() };
+  const t = target ?? voiceTarget();
   if (!t.cwd || (!target && $("talk").disabled)) return;
   vt = t;
   setStatus("");
@@ -2764,7 +2771,7 @@ if (EMBED === "vscode") {
 }
 $("vpick").onchange = () => {
   chooseVoice($("vpick").value);
-  if (!voiceOn()) return;
+  if (!voiceOn()) return compose();
   // The same conversation, with the new voice (also when another conversation is on screen).
   const again = vt;
   stopVoice();

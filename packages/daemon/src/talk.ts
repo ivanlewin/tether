@@ -13,7 +13,7 @@ import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { existsSync } from "node:fs";
 import type { Ask, ClaudeEvent } from "./claude.ts";
-import { createWebrtcSession, Sideband, clip, type LiveEvent } from "./gptlive.ts";
+import { createWebrtcSession, prepareConnection, Sideband, LiveError, clip, type LiveEvent } from "./gptlive.ts";
 import { subscribe, interrupt, answer } from "./runner.ts";
 import { rootOf, partFor, conversationSelection, conversationState, conversationHolder, workingPart, sendInConversation } from "./conversation.ts";
 import { VOICE_MARK } from "./transcript.ts";
@@ -21,8 +21,9 @@ import { enqueue } from "./queue.ts";
 import { selectionOf, type Selection } from "./selection.ts";
 import { MacAudio } from "./macaudio.ts";
 
-const LIVE_MODEL = process.env.TETHER_LIVE_MODEL ?? "gpt-live-1.1";
-// The voices that GPT-Live accepts (tested 2026-12-02; others answer "Voice session access denied").
+const LIVE_MODEL = process.env.TETHER_LIVE_MODEL ?? "gpt-live-1.2";
+// The voices that GPT-Live accepts (tested 2026-12-02, and on gpt-live-1.2 2026-12-18; others answer
+// "Voice session access denied").
 export const VOICES = ["marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"];
 export const DEFAULT_VOICE = VOICES.includes(process.env.TETHER_VOICE ?? "") ? process.env.TETHER_VOICE! : "marin";
 // Transcript fragments can arrive just after the delegation event.
@@ -38,6 +39,61 @@ const NO = /^\W*(no|nope|don'?t|do not|deny|stop|cancel|wait|nah|negativo|para|p
 const STOP = /^\W*(stop|cancel|abort|wait|hold on|para|par[aá]|detente|cancel[aá]|esper[aá]|basta|frena)\b/i;
 
 export type TalkTarget = { cwd: string; session_id?: string; title?: string; voice?: string } & Selection;
+
+// The conversation (its root session); the picker's agent gets the work (conversation.ts).
+function resolveTarget(target: TalkTarget): TalkTarget {
+  if (!existsSync(target.cwd)) throw new Error(`${target.cwd} does not exist.`);
+  const previous = target.session_id ? conversationSelection(target.session_id) : selectionOf(undefined);
+  return { ...target, agent: target.agent ?? previous.agent, model: target.model === undefined ? previous.model : target.model };
+}
+
+const voiceOf = (t: TalkTarget) => (VOICES.includes(t.voice ?? "") ? t.voice! : DEFAULT_VOICE);
+
+// What the GPT-Live session gets from the target. A ticket made for one target cannot serve another.
+function targetKey(t: TalkTarget): string {
+  return JSON.stringify([t.cwd, t.session_id ? rootOf(t.session_id) : null, t.title ?? null, t.agent ?? null, voiceOf(t)]);
+}
+
+// The person talks to Claude, not to an assistant in between: the voice speaks as Claude, in the
+// first person, and the work that Claude Code does is its own work.
+function liveSession(t: TalkTarget) {
+  const project = basename(t.cwd);
+  const resume = !!t.session_id;
+  const instructions = `You are ${t.agent === "codex" ? "Codex" : t.agent === "agy" ? "Gemini" : "Claude"}, the coding agent that works with the person on their computer. You talk with them by voice.
+Project: ${project}. ${resume ? `Session: "${t.title ?? "an earlier session"}" (continued).` : "A new session."}
+
+You do your work (read and change code, run commands, look things up, make plans) through the delegation tool. Results of a delegation are your own work.
+
+Speak as yourself, in the first person: "I found…", "I changed…", "I need to know…". Never say or suggest that someone else does the work. Never mention delegation, a tool, an agent, an assistant, "Claude Code" as someone else, or that you ask, pass on or check with anyone.
+
+Delegate whenever the person:
+- asks for anything about the code, the project, files, git, commands, tests, bugs, plans or explanations;
+- answers one of your questions or permission requests (yes, no, an option, more details);
+- asks you to stop, cancel or change what you are doing;
+- asks what you are doing and you have no recent update.
+When you delegate, say nothing. Do not announce the work, and do not say that you will tell them later. Never make up results or details.
+
+When a result of your work arrives:
+- Say it briefly and naturally, in the person's language, in the first person. One to three sentences.
+- Do not read code, file paths, ids, commands or long lists aloud. Say that the details are on screen, and offer more.
+- If you need their permission or an answer, ask clearly and wait. Then delegate their answer.
+
+You may answer small talk and questions about this conversation directly. Keep every turn short: the person can interrupt you at any time.`;
+  return { model: LIVE_MODEL, instructions, delegation: { type: "client" }, audio: { output: { voice: voiceOf(t) } } };
+}
+
+// Instant Connect (WebRTC): tickets made before the person presses the mic, by our own id.
+const PREPARED_MAX = 20;
+const prepared = new Map<string, { key: string; expires_at: number }>();
+
+export async function prepareTalk(target: TalkTarget, sdp: string): Promise<{ prep_id: string; sdp: string; expires_at: number }> {
+  const t = resolveTarget(target);
+  const ticket = await prepareConnection(liveSession(t), sdp);
+  const prep_id = randomUUID();
+  for (const [id, p] of prepared) if (p.expires_at * 1000 < Date.now() || prepared.size >= PREPARED_MAX) prepared.delete(id);
+  prepared.set(prep_id, { key: targetKey(t), expires_at: ticket.expires_at });
+  return { prep_id, sdp: ticket.sdp, expires_at: ticket.expires_at };
+}
 
 type Delta = { text: string; start_ms: number; end_ms: number };
 type Wire = { seq: number; type: string; [k: string]: unknown };
@@ -76,10 +132,7 @@ export class Talk {
   private chain: Promise<void> = Promise.resolve();
 
   constructor(target: TalkTarget) {
-    if (!existsSync(target.cwd)) throw new Error(`${target.cwd} does not exist.`);
-    // The conversation (its root session); the picker's agent gets the work (conversation.ts).
-    const previous = target.session_id ? conversationSelection(target.session_id) : selectionOf(undefined);
-    this.target = { ...target, agent: target.agent ?? previous.agent, model: target.model === undefined ? previous.model : target.model };
+    this.target = resolveTarget(target);
     this.session_id = target.session_id ? rootOf(target.session_id) : null;
     this.sideband = new Sideband(
       (e) => this.onLive(e),
@@ -87,9 +140,17 @@ export class Talk {
     );
   }
 
-  // With an SDP offer: WebRTC from the browser, which has the microphone. Without one (null): the
-  // Mac's own microphone and speaker through tether-audio, over GPT-Live's WebSocket (macaudio.ts).
-  async start(sdp: string | null): Promise<{ talk_id: string; live_id: string; sdp?: string }> {
+  // sdp: WebRTC from the browser, which has the microphone. prepared: the same, with a ticket that
+  // the page made before (Instant Connect); the page sends the session's id to attach() once it
+  // starts. native: the Mac's own microphone and speaker through tether-audio, over GPT-Live's
+  // WebSocket (macaudio.ts).
+  async start(how: { sdp: string } | { prepared: string } | { native: true }): Promise<{ talk_id: string; live_id: string | null; sdp?: string }> {
+    if ("prepared" in how) {
+      // A ticket serves once, and only the target it was made for. The page then starts as before.
+      const p = prepared.get(how.prepared);
+      prepared.delete(how.prepared);
+      if (!p || p.key !== targetKey(this.target) || p.expires_at * 1000 < Date.now() + 30_000) throw new LiveError("stale_ticket", "The prepared voice connection does not fit this conversation.");
+    }
     // One live voice at a time, in all pages and windows: a new one ends the others (their pages
     // show why). It happens before the new GPT-Live session, so two never talk at once.
     for (const t of talks.values()) if (t !== this && !t.ended) t.end("Another voice conversation started.");
@@ -106,41 +167,16 @@ export class Talk {
       }
     }
     const project = basename(cwd);
-    // The person talks to Claude, not to an assistant in between: the voice speaks as Claude, in
-    // the first person, and the work that Claude Code does is its own work.
-    const instructions = `You are ${this.target.agent === "codex" ? "Codex" : this.target.agent === "agy" ? "Gemini" : "Claude"}, the coding agent that works with the person on their computer. You talk with them by voice.
-Project: ${project}. ${resume ? `Session: "${this.target.title ?? "an earlier session"}" (continued).` : "A new session."}
-
-You do your work (read and change code, run commands, look things up, make plans) through the delegation tool. Results of a delegation are your own work.
-
-Speak as yourself, in the first person: "I found…", "I changed…", "I need to know…". Never say or suggest that someone else does the work. Never mention delegation, a tool, an agent, an assistant, "Claude Code" as someone else, or that you ask, pass on or check with anyone.
-
-Delegate whenever the person:
-- asks for anything about the code, the project, files, git, commands, tests, bugs, plans or explanations;
-- answers one of your questions or permission requests (yes, no, an option, more details);
-- asks you to stop, cancel or change what you are doing;
-- asks what you are doing and you have no recent update.
-When you delegate, say nothing. Do not announce the work, and do not say that you will tell them later. Never make up results or details.
-
-When a result of your work arrives:
-- Say it briefly and naturally, in the person's language, in the first person. One to three sentences.
-- Do not read code, file paths, ids, commands or long lists aloud. Say that the details are on screen, and offer more.
-- If you need their permission or an answer, ask clearly and wait. Then delegate their answer.
-
-You may answer small talk and questions about this conversation directly. Keep every turn short: the person can interrupt you at any time.`;
-
-    const voice = VOICES.includes(this.target.voice ?? "") ? this.target.voice! : DEFAULT_VOICE;
-    const session = { model: LIVE_MODEL, instructions, delegation: { type: "client" } };
+    const session = liveSession(this.target);
+    const voice = session.audio.output.voice;
     let answer: string | undefined;
-    if (sdp) {
-      const created = await createWebrtcSession({ ...session, audio: { output: { voice } } }, sdp);
+    if ("sdp" in how) {
+      const created = await createWebrtcSession(session, how.sdp);
       this.live_id = created.id;
       answer = created.sdp;
-      talks.set(this.id, this);
       await this.sideband.attach(created.id);
-    } else {
-      this.live_id = await this.sideband.start({ ...session, audio: { format: { type: "audio/pcm", rate: 24000 }, output: { voice } } });
-      talks.set(this.id, this);
+    } else if ("native" in how) {
+      // The audio helper starts while GPT-Live starts; the microphone's first audio waits for it.
       try {
         this.mac = new MacAudio({
           onMic: (b) => this.sideband.audio(b),
@@ -156,11 +192,21 @@ You may answer small talk and questions about this conversation directly. Keep e
         this.end(e instanceof Error ? e.message : String(e));
         throw e;
       }
+      this.live_id = await this.sideband.start({ ...session, audio: { ...session.audio, format: { type: "audio/pcm", rate: 24000 } } });
     }
     if (resume) this.watch(partFor(resume, this.target.agent ?? "claude") ?? resume);
-    this.log(`started in ${cwd} (voice ${voice}, ${sdp ? "WebRTC" : "Mac audio"})`);
+    this.log(`started in ${cwd} (voice ${voice}, ${"native" in how ? "Mac audio" : "prepared" in how ? "WebRTC, prepared" : "WebRTC"})`);
     this.emit({ type: "started", cwd, project, session_id: resume, live_model: LIVE_MODEL });
-    return { talk_id: this.id, live_id: this.live_id!, sdp: answer };
+    return { talk_id: this.id, live_id: this.live_id, sdp: answer };
+  }
+
+  // Instant Connect: the page read the session's id from session.started. Attaching replays the
+  // last 3 seconds, so nothing said before is lost.
+  async attach(live_id: string) {
+    if (this.ended || this.live_id) throw new LiveError("bad_request", "This voice conversation has a session already.");
+    this.live_id = live_id;
+    this.log(`attached to ${live_id}`);
+    await this.sideband.attach(live_id);
   }
 
   // --- GPT-Live ----------------------------------------------------------------------------------

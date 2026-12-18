@@ -129,7 +129,7 @@ Never test on your real `~/.claude` or `~/.codex`. These variables point the dae
 | `TETHER_DB`               | `~/.tether/index.db`           |
 | `TETHER_PORT`             | `7433`                         |
 | `TETHER_TRASH`            | `~/.Trash`                     |
-| `TETHER_VOICE_MODEL`      | `gpt-realtime-2.1`             |
+| `TETHER_LIVE_MODEL`       | `gpt-live-1.2`                 |
 | `TETHER_VOICE`            | `marin`                        |
 | `TETHER_TRANSCRIBE_MODEL` | `gpt-transcribe`               |
 

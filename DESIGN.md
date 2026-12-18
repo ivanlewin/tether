@@ -166,7 +166,9 @@ web form cannot write.
 | `POST /sessions/:id/trash`     | 409 when the session runs                                     |
 | `POST /sessions/:id/rename`    | `{title}`                                                     |
 | `POST /archive`                | `{ids, archived}`                                             |
-| `POST /talk`                   | `{sdp, cwd, resume?, title?}` → `{talk_id, live_id, sdp}`; 409 `no_key` |
+| `POST /talk/prepare`           | `{sdp, cwd, session_id?, title?, voice?}` → `{prep_id, sdp, expires_at}` (Instant Connect); `{native: true}` opens a spare WebSocket |
+| `POST /talk`                   | `{sdp \| prepared \| native, cwd, session_id?, title?, voice?}` → `{talk_id, live_id, sdp?}`; 409 `no_key`, `stale_ticket` |
+| `POST /talk/:id/attach`        | `{live_id}`: the session id that a prepared connection got (`session.started`) |
 | `POST /talk/:id/answer`        | `{ask_id, allow}`: a permission answer from the page          |
 | `POST /talk/:id/interrupt`     | stops Claude Code's current turn                              |
 | `POST /talk/:id/close`         | ends the voice session; a running turn finishes               |
@@ -195,7 +197,7 @@ Voice like ChatGPT's (talk naturally, interrupt at any time), but the agent is C
 every real request to Tether, and Tether gives it to Claude Code.
 
 ```
- browser ──WebRTC audio, data channel "oai-events" (transcripts)──► GPT-Live (gpt-live-1.1)
+ browser ──WebRTC audio, data channel "oai-events" (transcripts)──► GPT-Live (gpt-live-1.2)
    │  POST /talk {sdp, cwd, session_id?} ─► daemon ── POST /v1/live/sessions {session, transport:{webrtc, sdp}}
    │  ◄── SDP answer ─────────────────┘   └── WebSocket /v1/live/sessions/{id}/attach (sideband)
    │                                          ├─ ◄ session.input_transcript.delta, session.delegation.created
@@ -252,10 +254,33 @@ every real request to Tether, and Tether gives it to Claude Code.
   because `security`'s own prompt cuts input at 128 characters). It needs **Realtime** and **Live**
   = Request. Without **Responses: Write**, GPT-Live cannot compact a long conversation and keeps
   only the recent part (the page shows a notice).
-- Settings: `TETHER_LIVE_MODEL` (`gpt-live-1.1`), `TETHER_VOICE` (the default voice, `marin`),
+- Instant Connect (2026-12-18). The page prepares the connection before the person presses the
+  mic, so the press only applies an SDP answer that the page has already:
+  - WebRTC: when the mic can start, the page makes a peer connection with an audio transceiver and
+    no microphone, and sends its offer to `POST /talk/prepare`. The daemon builds the GPT-Live
+    session for that conversation (instructions, voice) and calls `POST /v1/live/connections`. A
+    ticket costs nothing until it is used, and lasts 5 hours; the page makes a new one after 30
+    minutes (the offer's network addresses can change) or when the conversation, agent or voice
+    changes. On the press, the page sends `POST /talk {prepared}`, applies the answer and asks for
+    the microphone at the same time, and puts the microphone on the connection with
+    `replaceTrack`. The session starts by itself; the page sends its id (`session.started`) to
+    `POST /talk/:id/attach`, and the daemon attaches the sideband (the replay of the last 3 seconds
+    covers anything said before). A ticket for another target gets 409 `stale_ticket`, and the page
+    connects as before.
+  - Mac audio: there is no ticket for the WebSocket path. `POST /talk/prepare {native}` opens
+    GPT-Live's primary WebSocket without `session.start`, which saves its handshake. GPT-Live
+    closes an idle one after 5 minutes, so the daemon replaces it every 4 minutes, while a page
+    asked for it in the last 30 minutes. `session.warm` is not enabled for Tether's key. The audio
+    helper now starts while GPT-Live starts; microphone audio before `session.started` waits (at
+    most 3 s).
+  - Measured (2026-12-18): in the browser, press to "Listening" 1.25 s with a ticket, 1.75 s
+    without. Mac audio, press to `session.started`: 0.4 s with the spare WebSocket, 1.36 s
+    without. gpt-live-1.2 also starts faster than 1.1 (WebSocket: about 1.2 s against 2.1 s).
+- Settings: `TETHER_LIVE_MODEL` (`gpt-live-1.2`; 1.1 before 2026-12-18, at the same price), `TETHER_VOICE` (the default voice, `marin`),
   `TETHER_CLAUDE_BIN`.
 - Voices: GPT-Live accepts marin, cedar, alloy, ash, ballad, coral, echo, sage, shimmer, verse
-  (tested 2026-12-02; fable, onyx and nova answer "Voice session access denied"). The composer has
+  (tested 2026-12-02, and on gpt-live-1.2 on 2026-12-18; fable, onyx and nova answer "Voice
+  session access denied"). The composer has
   a picker (`GET /talk/voices`); the browser keeps the choice, and a change during a conversation
   restarts the voice with the new one.
 
