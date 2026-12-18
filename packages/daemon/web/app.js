@@ -69,8 +69,159 @@ const ICON = {
   more: '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
 };
 
+// The list's actions. In the VS Code tab the extension runs them (its dialogs and commands); in a
+// browser the page runs them itself, with the daemon's routes and its own dialogs.
 function listAct(name, extra) {
-  parent.postMessage({ type: "act", act: name, ...extra }, "*");
+  if (EMBED === "vscode") return parent.postMessage({ type: "act", act: name, ...extra }, "*");
+  pageAct(name, extra).catch((e) => listToast(e.message || String(e)));
+}
+
+async function postJson(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "x-tether": "1", "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.message || `The daemon returned ${r.status}.`);
+  return j;
+}
+
+// The home folder, from the paths the list knows ("~" in a typed path).
+const homeDir = () => (data?.groups ?? []).map((g) => g.repo_root.match(/^\/Users\/[^/]+/)?.[0]).find(Boolean) || "~";
+const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+// The sessions of a project (groupKey) or a folder (subKey), as the list shows them.
+function membersOf({ groupKey, subKey }) {
+  for (const g of data?.groups ?? []) {
+    if (groupKey && g.repo_root === groupKey) return g.subgroups.flatMap((s) => s.sessions);
+    for (const s of g.subgroups) if (subKey && s.key === subKey) return s.sessions;
+  }
+  return [];
+}
+
+// One action per session; the daemon refuses a running session, and the others go ahead.
+async function eachSession(list, act, verb) {
+  const failed = [];
+  for (const x of list) {
+    try { await act(x); } catch (e) { failed.push(`“${x.title}”: ${e.message}`); }
+  }
+  await loadGroups();
+  const done = list.length - failed.length;
+  listToast(failed.length ? `${verb} ${plural(done, "session")}; ${failed.length} could not be: ${failed.slice(0, 2).join(" ")}` : `${verb} ${plural(done, "session")}.`);
+}
+
+async function archiveIds(ids, archived) {
+  await postJson("/archive", { ids, archived });
+  await loadGroups();
+  listToast(`${archived ? "Archived" : "Unarchived"} ${plural(ids.length, "session")}.`, "Undo", async () => {
+    await postJson("/archive", { ids, archived: !archived }).catch((e) => listToast(e.message));
+    loadGroups();
+  });
+}
+
+async function pageAct(name, extra) {
+  const x = extra.session;
+  const list = x ? [x] : membersOf(extra);
+  const what = list.length === 1 ? `“${list[0].title}”` : plural(list.length, "session");
+  switch (name) {
+    case "copyId":
+      await navigator.clipboard.writeText(x.id);
+      return listToast("Session id copied.");
+    case "openInClaude":
+      // The Claude Code extension's own link: VS Code opens the session in its panel.
+      location.href = `vscode://anthropic.claude-code/open?session=${encodeURIComponent(x.id)}`;
+      return;
+    case "rename": {
+      const title = await pageDialog({ title: "Rename session", text: "Claude Code shows this name too.", input: x.title, ok: "Rename" });
+      if (title == null || !title.trim() || title.trim() === x.title) return;
+      await postJson(`/sessions/${x.id}/rename`, { title: title.trim() });
+      await loadGroups();
+      if (x.id === current) open(x.id, false);
+      return;
+    }
+    case "archive":
+    case "unarchive":
+      return archiveIds([x.id], name === "archive");
+    case "archiveAll":
+      if (list.length) return archiveIds(list.map((s) => s.id), true);
+      return;
+    case "move":
+    case "moveAll": {
+      if (!list.length) return;
+      const from = new Set(list.map((s) => s.cwd));
+      const folders = [...new Set([...newFolders().map((f) => f.path), ...(data?.groups ?? []).filter((g) => g.exists !== false).map((g) => g.repo_root)])].filter((f) => !(from.size === 1 && from.has(f)));
+      const target = await pageDialog({
+        title: `Move ${what}`,
+        text: list.length === 1 && x?.cwd ? `It is in ${home(x.cwd)}. Move it to:` : "Move them to:",
+        choices: folders.map((f) => ({ label: f.split("/").pop(), sub: home(f), value: f })),
+        input: "",
+        placeholder: "Or type a folder path",
+        ok: "Move",
+      });
+      if (!target?.trim()) return;
+      const cwd = target.trim().replace(/^~(?=\/|$)/, homeDir());
+      return eachSession(list, (s) => postJson(`/sessions/${s.id}/move`, { cwd }), `Moved to ${home(cwd)}:`);
+    }
+    case "trash":
+    case "trashAll": {
+      if (!list.length) return;
+      const ok = await pageDialog({ title: `Move ${what} to the Trash?`, text: "The transcript files go to the macOS Trash, and Claude Code no longer lists them. You can restore them from the Trash.", ok: "Move to Trash", danger: true });
+      if (!ok) return;
+      return eachSession(list, (s) => postJson(`/sessions/${s.id}/trash`), "Moved to the Trash:");
+    }
+  }
+}
+
+// A small dialog in the page: a confirmation (resolves true), a text input (resolves the text), or
+// a list of choices with an optional input (resolves the choice). Escape or Cancel resolves null.
+function pageDialog({ title, text, input, placeholder, choices, ok = "OK", danger = false }) {
+  return new Promise((resolve) => {
+    const d = el("dialog", "dlg");
+    const form = el("form");
+    form.method = "dialog";
+    form.appendChild(el("h3", null, title));
+    if (text) form.appendChild(el("p", null, text));
+    let field = null;
+    if (choices?.length) {
+      const box = el("div", "dlg-choices");
+      for (const c of choices) {
+        const b = el("button", null);
+        b.type = "button";
+        b.append(el("span", null, c.label), el("span", "p", c.sub || ""));
+        b.onclick = () => done(c.value);
+        box.appendChild(b);
+      }
+      form.appendChild(box);
+    }
+    if (input != null) {
+      field = el("input");
+      field.type = "text";
+      field.value = input;
+      field.placeholder = placeholder || "";
+      field.spellcheck = false;
+      form.appendChild(field);
+    }
+    const acts = el("div", "dlg-acts");
+    const cancel = el("button", "qbtn", "Cancel");
+    cancel.type = "button";
+    cancel.onclick = () => done(null);
+    const go = el("button", "qbtn strong" + (danger ? " danger" : ""), ok);
+    go.type = "submit";
+    acts.append(cancel, go);
+    form.appendChild(acts);
+    form.onsubmit = (e) => { e.preventDefault(); done(field ? field.value : true); };
+    d.appendChild(form);
+    let settled = false;
+    function done(v) {
+      if (settled) return;
+      settled = true;
+      d.close();
+      d.remove();
+      resolve(v);
+    }
+    d.addEventListener("cancel", (e) => { e.preventDefault(); done(null); });
+    d.addEventListener("click", (e) => { if (e.target === d) done(null); });
+    document.body.appendChild(d);
+    d.showModal();
+    if (field) { field.focus(); field.select(); } else go.focus();
+  });
 }
 if (EMBED === "vscode") addEventListener("message", (e) => { if (e.source === parent && e.data?.type === "changed") loadGroups(); });
 
@@ -90,13 +241,13 @@ function sessionItems(x) {
   const s = { session: sessionOf(x) };
   return [
     ...(x.agent === "codex" ? [] : [{ label: "Open in Claude Code", run: () => listAct("openInClaude", s) },
-    { label: "Open in Claude Code, new window", run: () => listAct("openInNewWindow", s) }]),
+    ...(EMBED === "vscode" ? [{ label: "Open in Claude Code, new window", run: () => listAct("openInNewWindow", s) }] : [])]),
     null,
     ...(x.agent === "codex" ? [] : [{ label: "Rename…", run: () => listAct("rename", s) },
     { label: "Move to another folder…", run: () => listAct("move", s) }]),
     x.archived ? { label: "Unarchive", run: () => listAct("unarchive", s) } : { label: "Archive", run: () => listAct("archive", s) },
     { label: "Copy session id", run: () => listAct("copyId", s) },
-    ...(x.cwd ? [{ label: "Open a terminal in its folder", run: () => listAct("terminal", { path: x.cwd }) }] : []),
+    ...(x.cwd && EMBED === "vscode" ? [{ label: "Open a terminal in its folder", run: () => listAct("terminal", { path: x.cwd }) }] : []),
     null,
     ...(x.agent === "codex" ? [] : [{ label: "Move to Trash…", danger: true, run: () => listAct("trash", s) }]),
   ];
@@ -116,11 +267,10 @@ function sessionActs(a, x) {
 }
 
 function groupMenu(head, g) {
-  if (EMBED !== "vscode") return;
   const scope = g.groupKey ? { groupKey: g.groupKey } : { subKey: g.subKey };
   const items = () => [
     ...(g.deleted ? [] : [{ label: "New session here", run: () => { newSession(g.path, true); document.body.classList.remove("side-open"); } },
-      { label: "Open a terminal here", run: () => listAct("terminal", { path: g.path }) }, null]),
+      ...(EMBED === "vscode" ? [{ label: "Open a terminal here", run: () => listAct("terminal", { path: g.path }) }] : []), null]),
     { label: "Archive all sessions", run: () => listAct("archiveAll", scope) },
     { label: "Move all sessions to…", run: () => listAct("moveAll", scope) },
     null,
@@ -530,7 +680,7 @@ function sessionRow(x) {
   if (l) a.appendChild(el("span", "dot " + (l.status || "")));
   a.append(el("span", "t", x.title), el("span", "ago", ago(x.updated_at)));
   a.title = x.title;
-  if (EMBED === "vscode") sessionActs(a, x);
+  sessionActs(a, x);
   a.onclick = (e) => {
     if (e.metaKey || e.ctrlKey) return;
     e.preventDefault();
@@ -3261,9 +3411,12 @@ function renderQueue() {
   box.replaceChildren(...parts);
 }
 
-let toastTimer = null;
-function showToast(msg, actLabel, onAct) {
-  const t = $("toast");
+const toastTimers = {};
+// id: "toast" (over the message box) or "ltoast" (the list's actions: at the foot of the list, also
+// when no conversation is open).
+function showToast(msg, actLabel, onAct, id = "toast") {
+  const t = $(id);
+  const hideToast = () => hideToastIn(id);
   t.replaceChildren(el("span", null, msg));
   if (actLabel) {
     const b = el("button", "qbtn strong", actLabel);
@@ -3277,13 +3430,15 @@ function showToast(msg, actLabel, onAct) {
   x.onclick = hideToast;
   t.appendChild(x);
   t.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(hideToast, 15000);
+  clearTimeout(toastTimers[id]);
+  toastTimers[id] = setTimeout(hideToast, 15000);
 }
-function hideToast() {
-  clearTimeout(toastTimer);
-  $("toast").hidden = true;
+function hideToastIn(id) {
+  clearTimeout(toastTimers[id]);
+  $(id).hidden = true;
 }
+const hideToast = () => hideToastIn("toast");
+const listToast = (msg, actLabel, onAct) => showToast(msg, actLabel, onAct, "ltoast");
 
 // --- questions -----------------------------------------------------------------------------------
 

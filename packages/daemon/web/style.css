@@ -32,7 +32,7 @@ button { font: inherit; color: inherit; }
 .only-narrow { display: none; }
 
 /* --- sidebar ------------------------------------------------------------------------------------ */
-#side { background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; height: calc(100vh / var(--zoom, 1)); }
+#side { position: relative; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; height: calc(100vh / var(--zoom, 1)); }
 .side-top { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 8px 16px; }
 .brand { font-weight: 650; letter-spacing: -0.01em; }
 .search { margin: 0 12px 8px; display: flex; align-items: center; gap: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 0 10px; }
@@ -351,6 +351,20 @@ body.answering .qcard.open-q { display: none; }
 @media (prefers-reduced-motion: reduce) { .reading .w, .readbar .rprogress > span { transition: none; } }
 .toast { display: flex; align-items: center; gap: 8px; font-size: 13px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 4px 4px 4px 12px; box-shadow: 0 4px 14px rgba(0,0,0,0.08); }
 .toast > span { flex: 1; }
+.ltoast { position: absolute; left: 10px; right: 10px; bottom: 52px; z-index: 30; }
+/* The page's own dialogs (the list's actions in a browser). */
+.dlg { border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--fg); padding: 18px 18px 14px; width: min(440px, calc(100vw - 32px)); box-shadow: 0 20px 50px rgba(0,0,0,0.2); }
+.dlg::backdrop { background: rgba(0,0,0,0.25); }
+.dlg h3 { margin: 0 0 6px; font-size: 15px; font-weight: 650; }
+.dlg p { margin: 0 0 12px; font-size: 13px; color: var(--muted); line-height: 1.45; }
+.dlg input { width: 100%; box-sizing: border-box; font: inherit; font-size: 13.5px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); outline: none; }
+.dlg input:focus { border-color: var(--accent); }
+.dlg-choices { display: grid; max-height: 260px; overflow-y: auto; margin: 0 -6px 10px; }
+.dlg-choices button { display: flex; gap: 10px; align-items: baseline; border: 0; background: none; font: inherit; font-size: 13px; color: var(--fg); text-align: left; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+.dlg-choices button:hover, .dlg-choices button:focus-visible { background: var(--hover); outline: none; }
+.dlg-choices .p { color: var(--faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dlg-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.qbtn.danger { background: var(--err); color: #fff; }
 
 /* Attachments: the tray in the composer, and pictures and files in a message. */
 .tray { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
