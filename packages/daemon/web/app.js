@@ -419,24 +419,24 @@ function renderGroups() {
     const g = { ...g0, subgroups: subsOrdered };
     const pinnedGroup = pins.some((c) => c.repo_root === g.repo_root);
     const gkey = "g:" + g.repo_root;
-    const box = el("div", "group" + (closed.has(gkey) && !searching ? " closed" : ""));
+    // A project is closed by default when all its folders are; a click wins over the default.
+    const gOpen = searching || (closed.has(gkey) ? false : closed.has("o:" + gkey) || g.subgroups.some((s) => subOpen(s, searching)));
+    const box = el("div", "group" + (gOpen ? "" : " closed"));
     const head = el("div", "ghead");
     head.innerHTML = SVG.chev;
     head.append(el("span", null, g.name));
     if (pinnedGroup) head.appendChild(el("span", "badge", "current"));
     head.appendChild(el("span", "n", String(g.count)));
-    head.onclick = () => toggle(gkey);
+    head.onclick = () => {
+      if (gOpen) { closed.add(gkey); closed.delete("o:" + gkey); } else { closed.delete(gkey); closed.add("o:" + gkey); }
+      renderGroups();
+    };
     groupMenu(head, { groupKey: g.repo_root, path: g.repo_root, deleted: g.exists === false });
     const subs = el("div", "subs");
     g.subgroups.forEach((s) => {
       const skey = "s:" + s.key;
-      const hasCurrent = s.sessions.some((x) => x.id === current);
-      // Closed by default. Open: a folder with a conversation in progress (working, or waiting for
-      // an answer), the one with the conversation on screen, and all of them while searching. A
-      // click wins over the default.
       const pinnedSub = isPinnedSub(g, s);
-      const inProgress = s.sessions.some((x) => ["busy", "waiting"].includes(live.get(x.id)?.status));
-      const isOpen = searching || (closed.has(skey) ? false : closed.has("o:" + skey) || inProgress || hasCurrent);
+      const isOpen = subOpen(s, searching);
       const sb = el("div", "sub" + (isOpen ? "" : " closed"));
       const sh = el("div", "shead" + (s.exists ? "" : " gone"));
       sh.innerHTML = SVG.chev + (s.kind === "branch" ? SVG.branch : SVG.folder);
@@ -509,10 +509,14 @@ function sessionRow(x) {
   return a;
 }
 
-function toggle(key) {
-  if (closed.has(key)) closed.delete(key);
-  else closed.add(key);
-  renderGroups();
+// Folders are closed by default. Open: a folder with a conversation in progress (working, or
+// waiting for an answer), the one with the conversation on screen, and all of them while searching.
+// A click wins over the default.
+function subOpen(s, searching) {
+  const skey = "s:" + s.key;
+  if (searching) return true;
+  if (closed.has(skey)) return false;
+  return closed.has("o:" + skey) || s.sessions.some((x) => x.id === current || ["busy", "waiting"].includes(live.get(x.id)?.status));
 }
 
 let qTimer;
