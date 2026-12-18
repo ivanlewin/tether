@@ -287,6 +287,13 @@ body.answering .qcard.open-q { display: none; }
 .md th, .md td { border: 1px solid var(--line); padding: 5px 9px; text-align: left; vertical-align: top; }
 .md th { background: var(--sunk); font-weight: 600; }
 
+/* The session list hidden with Cmd B (a browser on a wide window); its button brings it back. */
+@media (min-width: 761px) {
+  body.side-hidden { grid-template-columns: minmax(0, 1fr); }
+  body.side-hidden #side { display: none; }
+  body.side-hidden #openSide { display: grid; }
+}
+
 @media (max-width: 760px) {
   body { grid-template-columns: minmax(0, 1fr); }
   #side { position: fixed; inset: 0 auto 0 0; width: min(320px, 88vw); z-index: 10; transform: translateX(-100%); transition: transform 180ms ease; box-shadow: 0 0 40px rgba(0,0,0,0.2); }

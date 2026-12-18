@@ -705,7 +705,22 @@ $("q").addEventListener("input", (e) => {
   clearTimeout(qTimer);
   qTimer = setTimeout(() => { query = e.target.value.trim(); loadGroups(); }, 200);
 });
-$("openSide").onclick = () => document.body.classList.add("side-open");
+// Cmd B (Ctrl B) shows or hides the session list, as Cmd B does with VS Code's side bar. In the VS
+// Code tab the key goes to VS Code (below). On a narrow window the list opens over the page.
+const narrow = matchMedia("(max-width: 760px)");
+function toggleSide() {
+  if (narrow.matches) return document.body.classList.toggle("side-open");
+  keep("tether.sideHidden", document.body.classList.toggle("side-hidden") ? "1" : "0");
+}
+if (EMBED !== "vscode") {
+  try { if (localStorage.getItem("tether.sideHidden") === "1") document.body.classList.add("side-hidden"); } catch {}
+  document.addEventListener("keydown", (e) => {
+    if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.isComposing || e.key.toLowerCase() !== "b") return;
+    e.preventDefault();
+    toggleSide();
+  });
+}
+$("openSide").onclick = () => (narrow.matches ? document.body.classList.add("side-open") : toggleSide());
 $("closeSide").onclick = () => document.body.classList.remove("side-open");
 
 // --- conversation --------------------------------------------------------------------------------
