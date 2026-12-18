@@ -554,13 +554,18 @@ function paintSpend() {
   const since = spend.since ? new Date(spend.since).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : null;
   const o = spend.openai;
   if (o?.status === "ok") {
-    const name = o.key.name ? `“${o.key.name}”` : o.key.id;
+    const keys = o.keys ?? [{ ...o.key, usd: 0 }];
+    const keyName = (k) => (k.name ? `“${k.name}”` : k.id) + (k.project ? ` (project ${k.project})` : "");
     const note = el("div", "sp-note");
-    note.append(`From OpenAI's costs API, for the key ${name}${o.key.project ? ` (project ${o.key.project})` : ""}. Days are UTC, and today can lag a few hours. Details: `, link("OpenAI's usage page", "https://platform.openai.com/usage"), ".");
+    const whose = keys.length > 1
+      ? `for the key ${keyName(o.key)} and ${keys.length - 1} earlier ${keys.length === 2 ? "key" : "keys"}`
+      : `for the key ${keyName(o.key)}`;
+    note.append(`From OpenAI's costs API, ${whose}. Days are UTC, and today can lag a few hours. Details: `, link("OpenAI's usage page", "https://platform.openai.com/usage"), ".");
     spendPanel.replaceChildren(
       el("h3", null, "OpenAI spend"),
       ...o.periods.map((p) => row(p.label, usd(p.usd))),
       ...(o.lines.length ? [el("div", "sp-h", "This month, by item"), ...o.lines.slice(0, 6).map((l) => row(l.name, usd(l.usd)))] : []),
+      ...(keys.length > 1 ? [el("div", "sp-h", "This month, by key"), ...keys.map((k, i) => row(k.name ?? k.id, usd(k.usd), i === 0 ? "now" : k.id))] : []),
       el("div", "sp-h", "Last 30 days"),
       bars(o.days),
       el("div", "sp-h", since ? `Counted by Tether this month (since ${since})` : "Counted by Tether this month"),

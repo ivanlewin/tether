@@ -6,7 +6,7 @@ import { indexAll } from "./indexer.ts";
 import { search } from "./search.ts";
 import { startServer, startWatcher, DEFAULT_PORT } from "./server.ts";
 import { checkKey, saveKeyInteractively } from "./voice.ts";
-import { fetchOpenAISpend } from "./costs.ts";
+import { configureCosts, describeKey, fetchOpenAISpend, knownKeys, rememberKey } from "./costs.ts";
 
 const [cmd, ...rest] = process.argv.slice(2);
 const db = openDb(process.env.TETHER_DB);
@@ -60,6 +60,7 @@ switch (cmd) {
     break;
   }
   case "set-openai-admin-key": {
+    configureCosts(db);
     try {
       if (!(await saveKeyInteractively("admin"))) process.exit(1);
     } catch (e) {
@@ -73,11 +74,26 @@ switch (cmd) {
       process.exit(1);
     }
     const month = r.periods.find((p) => p.key === "month")!.usd;
+    if (r.keys.length > 1) console.log(`Keys counted: ${r.keys.map((k) => k.name ?? k.id).join(", ")}.`);
     console.log(`Saved. Found the key ${r.key.name ? `"${r.key.name}" ` : ""}(${r.key.id}${r.key.project ? `, project ${r.key.project}` : ""}). This month it cost $${month.toFixed(2)}.`);
     console.log("The sidebar shows OpenAI's figures within a minute.");
     break;
   }
+  case "add-openai-key-id": {
+    // An earlier key whose costs count too (for example one that was replaced). Its tracking id
+    // (key_…) is on OpenAI's API keys page.
+    configureCosts(db);
+    const id = rest[0] ?? "";
+    if (!/^key_[A-Za-z0-9]{8,}$/.test(id)) {
+      console.error("usage: tether add-openai-key-id key_…");
+      process.exit(1);
+    }
+    const k = await describeKey(id);
+    rememberKey(k);
+    console.log(`Added ${k.name ? `"${k.name}" ` : ""}${id}. Tether counts the costs of: ${knownKeys().map((x) => x.name ? `${x.name} (${x.id})` : x.id).join(", ")}.`);
+    break;
+  }
   default:
-    console.error("usage: tether index | search <query> | serve | install-agent | uninstall-agent | set-openai-key | set-openai-admin-key");
+    console.error("usage: tether index | search <query> | serve | install-agent | uninstall-agent | set-openai-key | set-openai-admin-key | add-openai-key-id <key_…>");
     process.exit(1);
 }

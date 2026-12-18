@@ -143,10 +143,13 @@ OpenAI's own figures (`costs.ts`) need an OpenAI Admin key. `tether set-openai-a
 it in its own Keychain item (`tether-openai-admin`); Tether uses it only for these reads. The
 daemon finds the tracking id (`key_…`) of the API key: it lists the organization's projects and
 their API keys and takes the one key whose redacted value ("sk-…...C3YA") has the same start and
-end (`TETHER_OPENAI_KEY_ID` sets it instead). Then `GET /v1/organization/costs` with
-`api_key_ids`, `bucket_width=1d` and `group_by=line_item`, from the earlier of 30 days ago and the
-first of the month (UTC days). The result is kept 10 minutes (1 minute for an error).
-`GET /spend` adds `openai`: `{status: "ok", key, periods, lines, days}`, or `no_key`,
+end (`TETHER_OPENAI_KEY_ID` sets it instead). Each key it finds goes into the table
+`openai_keys` (kept across index rebuilds), and the figures add up all keys in it, so a replaced
+key keeps its history; `tether add-openai-key-id key_…` adds a key that Tether never used with
+the Admin key. Then `GET /v1/organization/costs` with one `api_key_ids` per key, `bucket_width=1d`
+and `group_by=line_item` and `group_by=api_key_id`, from the earlier of 30 days ago and the first
+of the month (UTC days). The result is kept 10 minutes (1 minute for an error).
+`GET /spend` adds `openai`: `{status: "ok", key, keys, periods, lines, days}`, or `no_key`,
 `no_admin_key` or `{status: "error", error}`. With OpenAI's figures the sidebar line shows them;
 without, it says "(counted)" and the panel tells how to add the Admin key.
 

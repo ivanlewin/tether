@@ -1,7 +1,9 @@
 // What Tether's OpenAI API key really cost, from OpenAI's costs API. The API key cannot read costs
 // (it has no api.usage.read scope), so this needs an OpenAI Admin key, kept in its own Keychain item
 // (`tether set-openai-admin-key`) and used only for these reads. Without one, the web app shows
-// only Tether's own count (spend.ts). See DESIGN.md, "OpenAI spend".
+// only Tether's own count (spend.ts). The figures add up every key Tether used (the table
+// openai_keys), so a key that was replaced keeps its history. See DESIGN.md, "OpenAI spend".
+import type { DatabaseSync } from "node:sqlite";
 import { readKey } from "./voice.ts";
 
 const API = "https://api.openai.com/v1";
@@ -10,13 +12,15 @@ const OK_MS = 10 * 60_000; // OpenAI's costs change slowly, and today's bucket l
 const ERROR_MS = 60_000;
 const DAYS = 30;
 
+export type KeyInfo = { id: string; name: string | null; project: string | null };
 export type CostPeriod = { key: "today" | "week" | "month" | "days30"; label: string; usd: number };
 export type OpenAISpend =
   | { status: "no_key" | "no_admin_key" }
   | { status: "error"; error: string }
   | {
       status: "ok";
-      key: { id: string; name: string | null; project: string | null };
+      key: KeyInfo; // the key Tether uses now
+      keys: (KeyInfo & { usd: number })[]; // all of them, with this month's cost; the current one first
       fetched_at: number;
       periods: CostPeriod[];
       // This month, by OpenAI's line item (for example "gpt-live-1.2, input"), largest first.
@@ -26,12 +30,56 @@ export type OpenAISpend =
     };
 
 type Keys = { api: string | null; admin: string | null };
-type Deps = { keys: () => Promise<Keys>; fetch: typeof fetch; now: () => Date };
+type Deps = {
+  keys: () => Promise<Keys>;
+  fetch: typeof fetch;
+  now: () => Date;
+  // The keys Tether used before (the table), and a way to add one.
+  known: () => KeyInfo[];
+  remember: (k: KeyInfo) => void;
+};
 const realDeps: Deps = {
   keys: async () => ({ api: await readKey("api"), admin: await readKey("admin") }),
   fetch: (...a) => fetch(...a),
   now: () => new Date(),
+  known: () => knownKeys(),
+  remember: (k) => rememberKey(k),
 };
+
+// --- Tether's keys -------------------------------------------------------------------------------
+
+let db: DatabaseSync | null = null;
+
+// The table is not part of the index: an index rebuild keeps it.
+export function configureCosts(database: DatabaseSync) {
+  db = database;
+  db.exec(`create table if not exists openai_keys (
+    id text primary key,  -- OpenAI's tracking id, key_…
+    name text,
+    project text,
+    added_at integer not null
+  )`);
+}
+
+export function knownKeys(): KeyInfo[] {
+  try {
+    return (db?.prepare("select id, name, project from openai_keys order by added_at").all() ?? []) as KeyInfo[];
+  } catch {
+    return [];
+  }
+}
+
+// Adds a key, or updates its name and project (a missing name does not replace a known one).
+export function rememberKey(k: KeyInfo) {
+  try {
+    db?.prepare(
+      `insert into openai_keys (id, name, project, added_at) values (?, ?, ?, ?)
+       on conflict(id) do update set name = coalesce(excluded.name, name), project = coalesce(excluded.project, project)`,
+    ).run(k.id, k.name, k.project, Date.now());
+  } catch (e) {
+    console.error(`costs: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
 
 class OpenAIError extends Error {}
 
@@ -86,15 +134,7 @@ async function findKey(deps: Deps, admin: string, api: string) {
   if (env) return { id: env, name: null, project: null };
   const known = keyIds.get(api);
   if (known) return known;
-  const found: { id: string; name: string | null; project: string | null }[] = [];
-  for (const p of await list(deps, admin, "/organization/projects")) {
-    if (typeof p?.id !== "string") continue;
-    for (const k of await list(deps, admin, `/organization/projects/${encodeURIComponent(p.id)}/api_keys`)) {
-      if (typeof k?.id === "string" && matchesRedacted(k.redacted_value, api)) {
-        found.push({ id: k.id, name: k.name ?? null, project: p.name ?? p.id });
-      }
-    }
-  }
+  const found = (await allKeys(deps, admin)).filter((k) => matchesRedacted(k.redacted, api));
   if (found.length !== 1) {
     throw new OpenAIError(
       found.length
@@ -102,8 +142,35 @@ async function findKey(deps: Deps, admin: string, api: string) {
         : "The Admin key cannot see Tether's API key in any project of its organization. Is it the same organization?",
     );
   }
-  keyIds.set(api, found[0]);
-  return found[0];
+  const k = { id: found[0].id, name: found[0].name, project: found[0].project };
+  keyIds.set(api, k);
+  deps.remember(k);
+  return k;
+}
+
+// Every API key in the organization's projects.
+async function allKeys(deps: Deps, admin: string) {
+  const out: (KeyInfo & { redacted: unknown })[] = [];
+  for (const p of await list(deps, admin, "/organization/projects")) {
+    if (typeof p?.id !== "string") continue;
+    for (const k of await list(deps, admin, `/organization/projects/${encodeURIComponent(p.id)}/api_keys`)) {
+      if (typeof k?.id === "string") out.push({ id: k.id, name: k.name ?? null, project: p.name ?? p.id, redacted: k.redacted_value });
+    }
+  }
+  return out;
+}
+
+// For `tether add-openai-key-id`: the name and project of a key, when the Admin key can still see it
+// (a deleted key is gone from the list, but its costs stay).
+export async function describeKey(id: string, deps: Deps = realDeps): Promise<KeyInfo> {
+  const { admin } = await deps.keys();
+  if (!admin) return { id, name: null, project: null };
+  try {
+    const k = (await allKeys(deps, admin)).find((x) => x.id === id);
+    return { id, name: k?.name ?? null, project: k?.project ?? null };
+  } catch {
+    return { id, name: null, project: null };
+  }
 }
 
 const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -114,6 +181,9 @@ export async function fetchOpenAISpend(deps: Deps = realDeps): Promise<OpenAISpe
   if (!admin) return { status: "no_admin_key" };
   try {
     const key = await findKey(deps, admin, api);
+    const keys = [key, ...deps.known().filter((k) => k.id !== key.id)];
+    const ids = new Set(keys.map((k) => k.id));
+    const byKey = new Map<string, number>();
     const now = deps.now();
     const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
     const monthStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
@@ -126,8 +196,9 @@ export async function fetchOpenAISpend(deps: Deps = realDeps): Promise<OpenAISpe
         ["start_time", String(start / 1000)],
         ["bucket_width", "1d"],
         ["limit", "40"],
-        ["api_key_ids", key.id],
+        ...keys.map((k): [string, string] => ["api_key_ids", k.id]),
         ["group_by", "line_item"],
+        ["group_by", "api_key_id"],
       ];
       if (page) params.push(["page", page]);
       const body = await get(deps, admin, "/organization/costs", params);
@@ -137,13 +208,14 @@ export async function fetchOpenAISpend(deps: Deps = realDeps): Promise<OpenAISpe
         const day = utcDay(t);
         for (const r of Array.isArray(b?.results) ? b.results : []) {
           // The filter is enough; this also keeps other keys out if OpenAI ignores it.
-          if (r?.api_key_id && r.api_key_id !== key.id) continue;
+          if (r?.api_key_id && !ids.has(r.api_key_id)) continue;
           const v = Number(r?.amount?.value);
           if (!Number.isFinite(v)) continue;
           byDay.set(day, (byDay.get(day) ?? 0) + v);
           if (t >= monthStart) {
             const name = typeof r?.line_item === "string" && r.line_item ? r.line_item : "Other";
             byLine.set(name, (byLine.get(name) ?? 0) + v);
+            if (r?.api_key_id) byKey.set(r.api_key_id, (byKey.get(r.api_key_id) ?? 0) + v);
           }
         }
       }
@@ -163,6 +235,7 @@ export async function fetchOpenAISpend(deps: Deps = realDeps): Promise<OpenAISpe
     return {
       status: "ok",
       key,
+      keys: keys.map((k) => ({ ...k, usd: byKey.get(k.id) ?? 0 })),
       fetched_at: now.getTime(),
       periods: [
         { key: "today", label: "Today (UTC)", usd: sumFrom(today) },

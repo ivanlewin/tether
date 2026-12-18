@@ -11,7 +11,7 @@ import { moveSession, renameSession, trashSession, MoveError } from "./move.ts";
 import { setArchived } from "./archive.ts";
 import { getUsage } from "./usage.ts";
 import { configureSpend, spendSummary } from "./spend.ts";
-import { openaiSpend } from "./costs.ts";
+import { configureCosts, openaiSpend } from "./costs.ts";
 import { Talk, getTalk, prepareTalk, VOICES, DEFAULT_VOICE, type TalkTarget } from "./talk.ts";
 import { LiveError, warmLive } from "./gptlive.ts";
 import { handleWeb } from "./web.ts";
@@ -70,6 +70,7 @@ async function readJson(req: IncomingMessage): Promise<any> {
 export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
   configureSelection(db);
   configureSpend(db);
+  configureCosts(db);
   configureConversations(db);
   loadQueues();
   const server = createServer(async (req, res) => {
