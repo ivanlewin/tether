@@ -3,8 +3,13 @@
 import { execFile, spawn } from "node:child_process";
 import { userInfo } from "node:os";
 
-const KEYCHAIN_SERVICE = "tether-openai";
-const KEYCHAIN_LABEL = "Tether OpenAI API key";
+// "api" is the key for voice, read aloud and dictation. "admin" is an optional OpenAI Admin key that
+// Tether uses only to read what the api key cost (costs.ts).
+export type KeyKind = "api" | "admin";
+const KEYCHAIN: Record<KeyKind, { service: string; label: string; name: string; pattern: RegExp }> = {
+  api: { service: "tether-openai", label: "Tether OpenAI API key", name: "OpenAI API key", pattern: /^sk-[A-Za-z0-9_-]{20,}$/ },
+  admin: { service: "tether-openai-admin", label: "Tether OpenAI Admin key (costs)", name: "OpenAI Admin key", pattern: /^sk-admin-[A-Za-z0-9_-]{20,}$/ },
+};
 const TIMEOUT_MS = 15_000;
 
 // --- The API key ---------------------------------------------------------------------------------
@@ -13,11 +18,11 @@ function account(): string {
   return process.env.USER || userInfo().username;
 }
 
-export function readKey(): Promise<string | null> {
+export function readKey(kind: KeyKind = "api"): Promise<string | null> {
   return new Promise((resolve) => {
     execFile(
       "/usr/bin/security",
-      ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account(), "-w"],
+      ["find-generic-password", "-s", KEYCHAIN[kind].service, "-a", account(), "-w"],
       { timeout: TIMEOUT_MS },
       (err, stdout) => resolve(err ? null : stdout.toString().trim() || null),
     );
@@ -27,22 +32,24 @@ export function readKey(): Promise<string | null> {
 // The key goes to `security` on stdin (its interactive mode), never in a command line, where other
 // processes could see it. `security`'s own -w prompt cuts input at 128 characters, and OpenAI
 // project keys are longer, so Tether reads the key itself.
-export async function saveKeyInteractively(): Promise<boolean> {
-  const key = (await readSecret("OpenAI API key (input is hidden): ")).trim();
-  if (!/^sk-[A-Za-z0-9_-]{20,}$/.test(key)) {
-    console.error(`That does not look like an OpenAI API key (${key.length} characters). Nothing was saved.`);
+export async function saveKeyInteractively(kind: KeyKind = "api"): Promise<boolean> {
+  const { service, label, name, pattern } = KEYCHAIN[kind];
+  const key = (await readSecret(`${name} (input is hidden): `)).trim();
+  if (!pattern.test(key)) {
+    const hint = kind === "admin" ? " Admin keys start with sk-admin-." : "";
+    console.error(`That does not look like an ${name} (${key.length} characters).${hint} Nothing was saved.`);
     return false;
   }
   const ok = await new Promise<boolean>((resolve) => {
     const p = spawn("/usr/bin/security", ["-i"], { stdio: ["pipe", "ignore", "inherit"] });
     p.on("exit", (code) => resolve(code === 0));
-    p.stdin.end(`add-generic-password -U -s ${KEYCHAIN_SERVICE} -a "${account()}" -l "${KEYCHAIN_LABEL}" -w "${key}"\n`);
+    p.stdin.end(`add-generic-password -U -s ${service} -a "${account()}" -l "${label}" -w "${key}"\n`);
   });
-  if (!ok || (await readKey()) !== key) {
+  if (!ok || (await readKey(kind)) !== key) {
     console.error("The Keychain did not keep the key.");
     return false;
   }
-  console.log(`Saved ${key.length} characters in the Keychain item "${KEYCHAIN_LABEL}".`);
+  console.log(`Saved ${key.length} characters in the Keychain item "${label}".`);
   return true;
 }
 

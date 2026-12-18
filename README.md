@@ -132,6 +132,7 @@ Never test on your real `~/.claude` or `~/.codex`. These variables point the dae
 | `TETHER_LIVE_MODEL`       | `gpt-live-1.2`                 |
 | `TETHER_VOICE`            | `marin`                        |
 | `TETHER_TRANSCRIBE_MODEL` | `gpt-transcribe`               |
+| `TETHER_OPENAI_KEY_ID`    | found with the Admin key       |
 
 For example: `TETHER_CLAUDE_HOME=/tmp/sandbox/claude TETHER_CODEX_HOME=/tmp/sandbox/codex TETHER_DB=/tmp/t.db TETHER_PORT=7498 tether serve`.
 

@@ -139,6 +139,17 @@ started on 2026-12-18; earlier calls are only on OpenAI's usage page.
 - `GET /spend`: today, last 7 days, this month and all time, by feature, and 30 days. The web app
   shows this month at the foot of the sidebar; a click opens the details.
 
+OpenAI's own figures (`costs.ts`) need an OpenAI Admin key. `tether set-openai-admin-key` keeps
+it in its own Keychain item (`tether-openai-admin`); Tether uses it only for these reads. The
+daemon finds the tracking id (`key_…`) of the API key: it lists the organization's projects and
+their API keys and takes the one key whose redacted value ("sk-…...C3YA") has the same start and
+end (`TETHER_OPENAI_KEY_ID` sets it instead). Then `GET /v1/organization/costs` with
+`api_key_ids`, `bucket_width=1d` and `group_by=line_item`, from the earlier of 30 days ago and the
+first of the month (UTC days). The result is kept 10 minutes (1 minute for an error).
+`GET /spend` adds `openai`: `{status: "ok", key, periods, lines, days}`, or `no_key`,
+`no_admin_key` or `{status: "error", error}`. With OpenAI's figures the sidebar line shows them;
+without, it says "(counted)" and the panel tells how to add the Admin key.
+
 
 `POST /sessions/:id/rename {title}` appends `{"type":"custom-title","sessionId","customTitle"}`,
 the record that Claude Code's own rename writes; the newest one wins in Claude's panel too. The name is
@@ -176,7 +187,7 @@ web form cannot write.
 | `GET /groups?q=`               | `{groups, archived}`: repos, subgroups, sessions              |
 | `GET /resolve?cwd=`            | `{repo_root, worktree, branch}` for a folder                  |
 | `GET /usage?refresh=1`         | Claude and Codex limits                                       |
-| `GET /spend`                   | OpenAI spend that Tether counted (see "OpenAI spend")         |
+| `GET /spend`                   | OpenAI spend that Tether counted, and OpenAI's costs of the key (`?refresh=1`) |
 | `GET /voice?cwd=&session=`     | the voice page                                                |
 | `GET /talk/targets`            | folders that exist, with their recent sessions (`running`)    |
 | `GET /talk/:id/events`         | SSE: Claude Code's side of a voice conversation               |

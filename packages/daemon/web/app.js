@@ -515,9 +515,11 @@ async function loadSpend() {
     if (!r.ok) return;
     spend = await r.json();
   } catch { return; }
-  const month = spend.periods.find((p) => p.key === "month");
+  const real = spend.openai?.status === "ok" ? spend.openai : null;
+  const month = real ? real.periods.find((p) => p.key === "month").usd : spend.periods.find((p) => p.key === "month").total.usd;
   spendBtn.hidden = false;
-  spendBtn.replaceChildren(el("span", null, "OpenAI this month"), el("span", "amt", usd(month.total.usd)));
+  spendBtn.title = real ? "What your OpenAI key cost, from OpenAI" : "What Tether counted for your OpenAI key (not OpenAI's bill)";
+  spendBtn.replaceChildren(el("span", null, real ? "OpenAI this month" : "OpenAI this month (counted)"), el("span", "amt", usd(month)));
   if (!spendPanel.hidden) paintSpend();
 }
 function paintSpend() {
@@ -529,29 +531,59 @@ function paintSpend() {
     r.append(el("span", "n", value));
     return r;
   };
+  const bars = (days) => {
+    const max = Math.max(...days.map((d) => d.usd), 0.0001);
+    const b = el("div", "sp-bars");
+    for (const d of days) {
+      const i = el("i", d.usd > 0 ? "on" : null);
+      i.style.height = `${Math.max(2, (d.usd / max) * 40)}px`;
+      i.title = `${d.day}: ${usd(d.usd)}`;
+      b.append(i);
+    }
+    return b;
+  };
+  const link = (text, href) => {
+    const a = el("a", null, text);
+    a.href = href;
+    a.target = "_blank";
+    a.rel = "noopener";
+    return a;
+  };
   const month = spend.periods.find((p) => p.key === "month");
-  const max = Math.max(...spend.days.map((d) => d.usd), 0.0001);
-  const bars = el("div", "sp-bars");
-  for (const d of spend.days) {
-    const i = el("i", d.usd > 0 ? "on" : null);
-    i.style.height = `${Math.max(2, (d.usd / max) * 40)}px`;
-    i.title = `${d.day}: ${usd(d.usd)}`;
-    bars.append(i);
+  const byFeature = Object.entries(FEATURE_NAMES).map(([k, name]) => row(name, usd(month.by[k]?.usd ?? 0), month.by[k]?.count ? minutes(month.by[k].seconds) : null));
+  const since = spend.since ? new Date(spend.since).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : null;
+  const o = spend.openai;
+  if (o?.status === "ok") {
+    const name = o.key.name ? `“${o.key.name}”` : o.key.id;
+    const note = el("div", "sp-note");
+    note.append(`From OpenAI's costs API, for the key ${name}${o.key.project ? ` (project ${o.key.project})` : ""}. Days are UTC, and today can lag a few hours. Details: `, link("OpenAI's usage page", "https://platform.openai.com/usage"), ".");
+    spendPanel.replaceChildren(
+      el("h3", null, "OpenAI spend"),
+      ...o.periods.map((p) => row(p.label, usd(p.usd))),
+      ...(o.lines.length ? [el("div", "sp-h", "This month, by item"), ...o.lines.slice(0, 6).map((l) => row(l.name, usd(l.usd)))] : []),
+      el("div", "sp-h", "Last 30 days"),
+      bars(o.days),
+      el("div", "sp-h", since ? `Counted by Tether this month (since ${since})` : "Counted by Tether this month"),
+      ...byFeature,
+      note,
+    );
+    return;
   }
-  const since = spend.since ? new Date(spend.since).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "now (nothing yet)";
   const note = el("div", "sp-note");
-  const link = el("a", null, "OpenAI's usage page");
-  link.href = "https://platform.openai.com/usage";
-  link.target = "_blank";
-  link.rel = "noopener";
-  note.append(`Counted by Tether since ${since}, at OpenAI's list prices (voice at the active rate, so at most a little high). Calls before that, and the exact bill: `, link, ".");
+  note.append(`Counted by Tether ${since ? `since ${since}` : "(nothing yet)"}, at OpenAI's list prices: not OpenAI's bill, and calls before that are not in it. `);
+  if (o?.status === "no_admin_key") {
+    note.append("For the real cost of the key, make an OpenAI Admin key (", link("Admin keys", "https://platform.openai.com/settings/organization/admin-keys"), ") and run ", el("code", null, "tether set-openai-admin-key"), ". Until then: ", link("OpenAI's usage page", "https://platform.openai.com/usage"), ".");
+  } else {
+    if (o?.status === "error") note.append(`OpenAI's costs could not be read: ${o.error} `);
+    note.append("The exact bill: ", link("OpenAI's usage page", "https://platform.openai.com/usage"), ".");
+  }
   spendPanel.replaceChildren(
-    el("h3", null, "OpenAI spend"),
+    el("h3", null, "OpenAI spend (counted)"),
     ...spend.periods.map((p) => row(p.label, usd(p.total.usd))),
     el("div", "sp-h", "This month"),
-    ...Object.entries(FEATURE_NAMES).map(([k, name]) => row(name, usd(month.by[k]?.usd ?? 0), month.by[k]?.count ? minutes(month.by[k].seconds) : null)),
+    ...byFeature,
     el("div", "sp-h", "Last 30 days"),
-    bars,
+    bars(spend.days),
     note,
   );
 }

@@ -6,6 +6,7 @@ import { indexAll } from "./indexer.ts";
 import { search } from "./search.ts";
 import { startServer, startWatcher, DEFAULT_PORT } from "./server.ts";
 import { checkKey, saveKeyInteractively } from "./voice.ts";
+import { fetchOpenAISpend } from "./costs.ts";
 
 const [cmd, ...rest] = process.argv.slice(2);
 const db = openDb(process.env.TETHER_DB);
@@ -58,7 +59,25 @@ switch (cmd) {
     console.log(`Saved. OpenAI accepted the key. Open http://127.0.0.1:${DEFAULT_PORT}/ and press the microphone to talk.`);
     break;
   }
+  case "set-openai-admin-key": {
+    try {
+      if (!(await saveKeyInteractively("admin"))) process.exit(1);
+    } catch (e) {
+      console.error(e instanceof Error ? e.message : String(e));
+      process.exit(1);
+    }
+    const r = await fetchOpenAISpend();
+    if (r.status !== "ok") {
+      const why = r.status === "error" ? r.error : r.status === "no_key" ? "There is no API key yet (tether set-openai-key)." : "The Keychain did not give the key back.";
+      console.error(`Saved, but Tether cannot read the costs: ${why}`);
+      process.exit(1);
+    }
+    const month = r.periods.find((p) => p.key === "month")!.usd;
+    console.log(`Saved. Found the key ${r.key.name ? `"${r.key.name}" ` : ""}(${r.key.id}${r.key.project ? `, project ${r.key.project}` : ""}). This month it cost $${month.toFixed(2)}.`);
+    console.log("The sidebar shows OpenAI's figures within a minute.");
+    break;
+  }
   default:
-    console.error("usage: tether index | search <query> | serve | install-agent | uninstall-agent | set-openai-key");
+    console.error("usage: tether index | search <query> | serve | install-agent | uninstall-agent | set-openai-key | set-openai-admin-key");
     process.exit(1);
 }
