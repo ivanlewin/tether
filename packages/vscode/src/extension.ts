@@ -196,8 +196,10 @@ async function eachSession(ss: Session[], act: (s: Session) => Promise<unknown>)
   return { done, failed };
 }
 
-function report(verb: string, r: { done: number; failed: string[] }) {
+// failVerb: the message when none could be done, so that a refusal never starts with "Moved".
+function report(verb: string, failVerb: string, r: { done: number; failed: string[] }) {
   if (!r.failed.length) return vscode.window.showInformationMessage(`${verb} ${plural(r.done, "session")}.`);
+  if (!r.done) return vscode.window.showWarningMessage(`${failVerb} ${r.failed.slice(0, 3).join(" ")}${r.failed.length > 3 ? " …" : ""}`);
   return vscode.window.showWarningMessage(
     `${verb} ${plural(r.done, "session")}; ${r.failed.length} could not be: ${r.failed.slice(0, 3).join(" ")}${r.failed.length > 3 ? " …" : ""}`,
   );
@@ -213,7 +215,7 @@ async function trashFlow(sidebar: SidebarProvider, ss: Session[]) {
   if (ok !== "Move to Trash") return;
   const r = await eachSession(ss, (s) => trashSession(s.id));
   sidebar.refresh();
-  await report("Moved to the Trash:", r);
+  await report("Moved to the Trash:", "Could not move to the Trash:", r);
 }
 
 async function moveFlow(context: vscode.ExtensionContext, sidebar: SidebarProvider, ss: Session[]) {
@@ -255,7 +257,7 @@ async function moveFlow(context: vscode.ExtensionContext, sidebar: SidebarProvid
   const r = await eachSession(ss, (s) => moveSessionTo(s.id, target));
   sidebar.refresh();
   if (ss.length > 1 || r.failed.length) {
-    await report(`Moved to ${tilde(target)}:`, r);
+    await report(`Moved to ${tilde(target)}:`, `Could not move to ${tilde(target)}:`, r);
     return;
   }
   const choice = await vscode.window.showInformationMessage(`Moved “${first.title}” to ${tilde(target)}.`, "Open");

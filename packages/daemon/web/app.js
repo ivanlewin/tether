@@ -97,13 +97,15 @@ function membersOf({ groupKey, subKey }) {
 }
 
 // One action per session; the daemon refuses a running session, and the others go ahead.
-async function eachSession(list, act, verb) {
+// failVerb: the toast when none could be done, so that a refusal never starts with "Moved".
+async function eachSession(list, act, verb, failVerb) {
   const failed = [];
   for (const x of list) {
     try { await act(x); } catch (e) { failed.push(`“${x.title}”: ${e.message}`); }
   }
   await loadGroups();
   const done = list.length - failed.length;
+  if (!done && failed.length) return listToast(`${failVerb} ${failed.slice(0, 2).join(" ")}`);
   listToast(failed.length ? `${verb} ${plural(done, "session")}; ${failed.length} could not be: ${failed.slice(0, 2).join(" ")}` : `${verb} ${plural(done, "session")}.`);
 }
 
@@ -157,14 +159,14 @@ async function pageAct(name, extra) {
       });
       if (!target?.trim()) return;
       const cwd = target.trim().replace(/^~(?=\/|$)/, homeDir());
-      return eachSession(list, (s) => postJson(`/sessions/${s.id}/move`, { cwd }), `Moved to ${home(cwd)}:`);
+      return eachSession(list, (s) => postJson(`/sessions/${s.id}/move`, { cwd }), `Moved to ${home(cwd)}:`, `Could not move to ${home(cwd)}:`);
     }
     case "trash":
     case "trashAll": {
       if (!list.length) return;
       const ok = await pageDialog({ title: `Move ${what} to the Trash?`, text: "The transcript files go to the macOS Trash, and Claude Code no longer lists them. You can restore them from the Trash.", ok: "Move to Trash", danger: true });
       if (!ok) return;
-      return eachSession(list, (s) => postJson(`/sessions/${s.id}/trash`), "Moved to the Trash:");
+      return eachSession(list, (s) => postJson(`/sessions/${s.id}/trash`), "Moved to the Trash:", "Could not move to the Trash:");
     }
   }
 }

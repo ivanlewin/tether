@@ -253,6 +253,22 @@ export function stateOf(session_id: string): RunState | null {
   return runs.get(session_id)?.state() ?? null;
 }
 
+// Ends the daemon's own run of a session before its files move or go to the Trash (move.ts): an
+// idle run is only kept warm, so it closes and the next message resumes the session in its new
+// place. A run at work, or one that waits for an answer, stays.
+export async function release(session_id: string): Promise<void> {
+  const run = runs.get(session_id);
+  if (!run) return;
+  if (run.claude.busy || run.asks.size) throw new RunError("held", "Claude works on this session in Tether. Wait until it finishes, or stop it.");
+  // The run's Claude Code process (Agent SDK) must end too: until then it can still write the file.
+  const pids = new Set(liveProcesses().filter((x) => x.session_id === session_id && x.entrypoint === "sdk-ts").map((x) => x.pid));
+  run.claude.close();
+  const deadline = Date.now() + HANDOFF_WAIT_MS;
+  const open = () => runs.get(session_id) === run || liveProcesses().some((x) => pids.has(x.pid));
+  while (open() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+  if (open()) throw new RunError("held", "Tether's Claude Code process for this session is still closing. Try again.");
+}
+
 export async function interrupt(session_id: string): Promise<boolean> {
   const run = runs.get(session_id);
   if (!run) return false;

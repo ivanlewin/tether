@@ -108,6 +108,12 @@ export function getTalk(id: string): Talk | undefined {
   return talks.get(id);
 }
 
+// A live voice conversation on this session (or its conversation): its folder must not change.
+export function talkOn(session_id: string): boolean {
+  const root = rootOf(session_id);
+  return [...talks.values()].some((t) => t.uses(root));
+}
+
 export class Talk {
   readonly id = randomUUID();
   live_id: string | null = null;
@@ -465,6 +471,10 @@ export class Talk {
     if (typeof usage?.seconds === "number") this.usageSeconds = Math.max(this.usageSeconds ?? 0, usage.seconds);
     const video = this.videoSeconds + (this.screenSince ? (Date.now() - this.screenSince) / 1000 : 0);
     recordVoice(`voice:${this.id}`, LIVE_MODEL, this.startedAt, this.usageSeconds ?? (Date.now() - this.startedAt) / 1000, video);
+  }
+
+  uses(root: string): boolean {
+    return !this.ended && this.session_id === root;
   }
 
   end(reason = "Ended.") {

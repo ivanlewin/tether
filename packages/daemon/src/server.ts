@@ -12,9 +12,10 @@ import { setArchived } from "./archive.ts";
 import { getUsage } from "./usage.ts";
 import { configureSpend, spendSummary } from "./spend.ts";
 import { configureCosts, openaiSpend } from "./costs.ts";
-import { Talk, getTalk, prepareTalk, VOICES, DEFAULT_VOICE, type TalkTarget } from "./talk.ts";
+import { Talk, getTalk, talkOn, prepareTalk, VOICES, DEFAULT_VOICE, type TalkTarget } from "./talk.ts";
 import { LiveError, warmLive } from "./gptlive.ts";
 import { handleWeb } from "./web.ts";
+import { release, RunError } from "./runner.ts";
 import { CODEX_SESSIONS, codexId } from "./codex-history.ts";
 import { AGY_DIR } from "./agy.ts";
 import { configureSelection, validateSelection } from "./selection.ts";
@@ -94,15 +95,19 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
         try {
           if (action?.[2] === "move") {
             if (typeof body.cwd !== "string") return send(400, { error: "bad_request", message: "cwd is required." });
+            await releaseFiles(action[1]);
             return send(200, await moveSession(db, action[1], body.cwd));
           }
-          if (action?.[2] === "trash") return send(200, trashSession(db, action[1]));
+          if (action?.[2] === "trash") {
+            await releaseFiles(action[1]);
+            return send(200, trashSession(db, action[1]));
+          }
           if (action?.[2] === "rename") {
             if (typeof body.title !== "string") return send(400, { error: "bad_request", message: "title is required." });
             return send(200, renameSession(db, action[1], body.title));
           }
         } catch (e) {
-          if (e instanceof MoveError) return send(409, { error: e.code, message: e.message });
+          if (e instanceof MoveError || (action && e instanceof RunError)) return send(409, { error: e.code, message: e.message });
           throw e;
         }
         // Before the person presses the mic (Instant Connect): with an SDP offer, a connection ticket
@@ -252,4 +257,12 @@ function num(v: string | null): number | undefined {
 function talkTarget(body: any): Pick<TalkTarget, "cwd" | "session_id" | "title" | "voice"> {
   const str = (v: unknown) => (typeof v === "string" ? v : undefined);
   return { cwd: body.cwd, session_id: str(body.session_id), title: str(body.title), voice: str(body.voice) };
+}
+
+// Before a session's files move or go to the Trash: a live voice conversation keeps its folder, and
+// Tether's own idle Claude Code process for the session ends (it is only kept warm; the next
+// message resumes the session). A process in VS Code or a terminal stays: move.ts refuses then.
+async function releaseFiles(session_id: string) {
+  if (talkOn(session_id)) throw new MoveError("talk_live", "A voice conversation uses this session. End it, then try again.");
+  await release(session_id);
 }
