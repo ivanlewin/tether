@@ -108,6 +108,37 @@ table, kept across index rebuilds. Claude's auto-archive setting does not apply 
 only sees the sessions that Claude has already archived. Archived sessions show in a collapsed
 "Archived" section at the bottom; archive gives an Undo button.
 
+## Pull requests (2026-12-20)
+
+As the pull request menu in Claude Desktop, for the checkouts in the list (`prs.ts`). The daemon
+uses the person's own `gh` login; it keeps no GitHub token.
+
+- Every 2 minutes (30 s while a pull request waits to merge), for each repository with a GitHub
+  `origin` and a session in the last 14 days: one `gh pr list --state all --limit 50`. The pull
+  request of a branch is its open one, else its newest; pull requests from forks do not count.
+  `gh repo view` gives the default branch and the merge method (`viewerDefaultMergeMethod`), read
+  again each hour.
+- The list: a chip on the folder row (`#1123` and a coloured dot) and in the header of the open
+  session (`#1123 Checks passed`). The chip opens a menu: Open on GitHub, Copy link, and two check
+  boxes. A long-lived branch (`main`, `staging`, the default branch, …) shows only an open pull
+  request: that is a release, and its sessions are not done when it merges.
+- Auto-archive on merge or close: on by default, not for a release. When the pull request merges
+  or closes, the sessions of its branch that started before the close go to Archived, after all of
+  them have been quiet for 3 minutes and none works (Claude often writes its summary after the
+  merge). Tether does it once for each pull request: a session that the person unarchives stays.
+  It acts only on pull requests that close after Tether started to watch (`pr_settings.watch_since`),
+  so the first start does not archive every old branch; a check that the person sets on an older
+  pull request acts at once.
+- Merge when ready: off by default, for one pull request; a release asks first. Tether merges with
+  `gh pr merge <n> --<method> --match-head-commit <sha>` when the pull request is not a draft, every
+  check passed (a cancelled check is a failure; with no check at all, after 5 minutes), GitHub says
+  `MERGEABLE`, no review asks for changes, no session of the branch works or has a queue, and the
+  checkout has no commit that GitHub does not have. Not `gh pr merge --auto`: Endless requires no
+  check, so GitHub would merge at once. A failed merge shows its error and waits for a new push.
+- The options are the table `pr_options`, kept across index rebuilds; `GET /groups` puts `pr` on
+  each subgroup; `POST /prs/options {repo_root, number, merge_when_ready?, auto_archive?}` changes
+  them and looks at GitHub again at once.
+
 ## Usage
 
 Read the way Orca reads it (github.com/stablyai/orca, MIT, `src/main/rate-limits/providers`):
@@ -198,6 +229,7 @@ web form cannot write.
 | `POST /sessions/:id/trash`     | 409 when the session runs                                     |
 | `POST /sessions/:id/rename`    | `{title}`                                                     |
 | `POST /archive`                | `{ids, archived}`                                             |
+| `POST /prs/options`            | `{repo_root, number, merge_when_ready?, auto_archive?}`: a pull request's choices |
 | `POST /talk/prepare`           | `{sdp, cwd, session_id?, title?, voice?}` → `{prep_id, sdp, expires_at}` (Instant Connect); `{native: true}` opens a spare WebSocket |
 | `POST /talk`                   | `{sdp \| prepared \| native, cwd, session_id?, title?, voice?}` → `{talk_id, live_id, sdp?}`; 409 `no_key`, `stale_ticket` |
 | `POST /talk/:id/attach`        | `{live_id}`: the session id that a prepared connection got (`session.started`) |

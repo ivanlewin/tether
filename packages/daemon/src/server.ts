@@ -21,6 +21,7 @@ import { AGY_DIR } from "./agy.ts";
 import { configureSelection, validateSelection } from "./selection.ts";
 import { loadQueues } from "./queue.ts";
 import { configureConversations } from "./conversation.ts";
+import { startPrWatch, prView, setPrOptions, PrError } from "./prs.ts";
 
 
 export const DEFAULT_PORT = 7433;
@@ -74,6 +75,7 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
   configureCosts(db);
   configureConversations(db);
   loadQueues();
+  startPrWatch(db);
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const send = (status: number, body: unknown) => {
@@ -174,6 +176,16 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
         // The Refresh button in the session list: scan every session file now, not at the next
         // change or the five-minute rescan.
         if (url.pathname === "/reindex") return send(200, indexAll(db));
+        // Merge when ready and auto-archive of one pull request (prs.ts).
+        if (url.pathname === "/prs/options") {
+          if (typeof body.repo_root !== "string" || typeof body.number !== "number") return send(400, { error: "bad_request", message: "repo_root and number are required." });
+          try {
+            return send(200, { pr: await setPrOptions(body.repo_root, body.number, body) });
+          } catch (e) {
+            if (e instanceof PrError) return send(409, { error: e.code, message: e.message });
+            throw e;
+          }
+        }
         if (url.pathname === "/archive") {
           const ids = Array.isArray(body.ids) ? body.ids.filter((x: unknown) => typeof x === "string") : [];
           if (!ids.length || typeof body.archived !== "boolean") return send(400, { error: "bad_request" });
@@ -204,7 +216,10 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
         return send(200, { providers: await getUsage(url.searchParams.get("refresh") === "1") });
       }
       if (url.pathname === "/groups") {
-        return send(200, groups(db, url.searchParams.get("q") ?? undefined));
+        const out = groups(db, url.searchParams.get("q") ?? undefined);
+        // Each checkout's pull request, from the last look at GitHub (prs.ts).
+        for (const g of out.groups) for (const s of g.subgroups) (s as typeof s & { pr?: unknown }).pr = prView(g.repo_root, s.branch);
+        return send(200, out);
       }
       if (url.pathname === "/resolve") {
         const cwd = url.searchParams.get("cwd");

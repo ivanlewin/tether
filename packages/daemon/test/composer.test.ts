@@ -24,7 +24,7 @@ for (const target of ["new", "existing"]) for (const draft of ["", "Saved draft\
       $: (id: string) => { if (!elements.has(id)) elements.set(id, node()); return elements.get(id); },
       localStorage: { getItem: () => draft ? JSON.stringify({ text: draft }) : null },
       draftKey: () => "draft.test", saveDraft() {}, stopVoice() {}, voiceOn: () => false,
-      modelPicker: { close() {} }, resetQueue() {}, stopReading() {}, stopDictation() {}, closeFind() {}, renderGroups() {},
+      modelPicker: { close() {} }, paintHeaderPr() {}, resetQueue() {}, stopReading() {}, stopDictation() {}, closeFind() {}, renderGroups() {},
       setStatus() {}, compose() {}, sendOrStop() {}, nodes: new Map(), conv: node(), el: node,
       home: (p: string) => p, innerHeight: 800,
       document: { title: "", body: node() },

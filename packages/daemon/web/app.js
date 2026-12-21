@@ -53,6 +53,7 @@ async function loadGroups() {
     return;
   }
   renderGroups();
+  paintHeaderPr();
 }
 
 // --- list actions (in the VS Code tab) ------------------------------------------------------------
@@ -284,6 +285,78 @@ function groupMenu(head, g) {
   head.addEventListener("contextmenu", (e) => { e.preventDefault(); popMenu(items(), null, e.clientX, e.clientY); });
 }
 
+// --- pull requests (the daemon's prs.ts) ------------------------------------------------------------
+// A checkout's pull request: a chip on its folder row and in the header of its open session. Its
+// menu has the link and two choices that stay: merge when ready, and auto-archive on merge or close.
+
+const PR_STATE = { open: "Open", draft: "Draft", merged: "Merged", closed: "Closed" };
+const PR_CHECKS = { pending: "checks run", passing: "checks passed", failing: "checks failed", none: "" };
+
+function prLabel(pr) {
+  if (pr.state !== "open" && pr.state !== "draft") return PR_STATE[pr.state];
+  if (pr.merge_when_ready) return pr.checks === "failing" ? "Checks failed" : "Merges when ready";
+  return pr.checks === "none" ? PR_STATE[pr.state] : PR_CHECKS[pr.checks][0].toUpperCase() + PR_CHECKS[pr.checks].slice(1);
+}
+
+function prChip(pr) {
+  const b = el("button", `prchip ${pr.state} ${pr.state === "open" || pr.state === "draft" ? pr.checks : ""}${pr.merge_when_ready ? " auto" : ""}`);
+  b.type = "button";
+  b.append(el("span", "num", `#${pr.number}`), el("span", "lbl", prLabel(pr)));
+  b.title = `${pr.title}\n${pr.head} → ${pr.base}` + (pr.failing.length ? `\nFailed: ${pr.failing.join(", ")}` : "") + (pr.note ? `\n${pr.note}` : "");
+  b.setAttribute("aria-label", `Pull request ${pr.number}: ${prLabel(pr)}. Open its menu.`);
+  b.setAttribute("aria-haspopup", "menu");
+  b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); popMenu(prItems(pr), e.currentTarget); };
+  return b;
+}
+
+function openUrl(url) {
+  if (EMBED === "vscode") parent.postMessage({ type: "open", url }, "*");
+  else window.open(url, "_blank", "noopener");
+}
+
+function prItems(pr) {
+  const open = pr.state === "open" || pr.state === "draft";
+  return [
+    { label: "Open on GitHub", run: () => openUrl(pr.url) },
+    { label: "Copy link", run: async () => { await copyText(pr.url); listToast("Link copied."); } },
+    null,
+    { label: "Merge when ready", checked: pr.merge_when_ready, disabled: !open, why: "The pull request is not open.", run: () => prToggle(pr, "merge_when_ready") },
+    { label: "Auto-archive on merge or close", checked: pr.auto_archive, disabled: !pr.auto_archive_allowed, why: `${pr.head} is a long-lived branch: its sessions are not done when this pull request merges.`, run: () => prToggle(pr, "auto_archive") },
+    ...(pr.note ? [{ note: pr.note }] : []),
+    ...(!pr.auto_archive_allowed ? [{ note: `A release from ${pr.head}: auto-archive does not apply.` }] : []),
+  ];
+}
+
+async function prToggle(pr, key) {
+  const on = !pr[key];
+  if (key === "merge_when_ready" && on && pr.release) {
+    const ok = await pageDialog({ title: `Merge #${pr.number} when it is ready?`, text: `This pull request merges ${pr.head} into ${pr.base}. Tether merges it when the checks pass, with nobody to look at it then.`, ok: "Merge when ready" });
+    if (!ok) return;
+  }
+  try {
+    await postJson("/prs/options", { repo_root: pr.repo_root, number: pr.number, [key]: on });
+    await loadGroups();
+    listToast(key === "merge_when_ready"
+      ? (on ? `Tether merges #${pr.number} when its checks pass.` : `Tether does not merge #${pr.number}.`)
+      : (on ? `Sessions of #${pr.number} go to Archived when it merges or closes.` : `Sessions of #${pr.number} stay when it merges or closes.`));
+  } catch (e) {
+    listToast(e.message);
+  }
+}
+
+// The pull request of the open session's checkout, from the list.
+function prOfSession(id) {
+  for (const g of data?.groups ?? []) for (const s of g.subgroups) if (s.pr && s.sessions.some((x) => x.id === id)) return s.pr;
+  return null;
+}
+
+function paintHeaderPr() {
+  const box = $("prBox");
+  const pr = current ? prOfSession(current) : null;
+  box.hidden = !pr;
+  box.replaceChildren(...(pr ? [prChip(pr)] : []));
+}
+
 // The archived sessions, apart and closed at first, as in the sidebar.
 function archivedSection(list, searching) {
   const key = "archived";
@@ -308,9 +381,21 @@ function popMenu(items, anchor, x, y) {
   m.setAttribute("role", "menu");
   for (const it of items) {
     if (!it) { m.appendChild(el("div", "sep")); continue; }
-    const b = el("button", it.danger ? "danger" : null, it.label);
+    if (it.note) { m.appendChild(el("div", "pnote", it.note)); continue; }
+    const b = el("button", it.danger ? "danger" : null);
     b.type = "button";
-    b.setAttribute("role", "menuitem");
+    if ("checked" in it) {
+      // A choice that stays: a check box, as in Claude's pull request menu.
+      b.classList.add("check");
+      b.setAttribute("role", "menuitemcheckbox");
+      b.setAttribute("aria-checked", String(!!it.checked));
+      b.append(el("span", "cbox" + (it.checked ? " on" : "")), el("span", null, it.label));
+      b.querySelector(".cbox").innerHTML = it.checked ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>' : "";
+    } else {
+      b.textContent = it.label;
+      b.setAttribute("role", "menuitem");
+    }
+    if (it.disabled) { b.disabled = true; b.title = it.why || ""; }
     b.onclick = (e) => { e.stopPropagation(); closePop(); it.run(); };
     m.appendChild(b);
   }
@@ -329,7 +414,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePop(); }
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
-    const bs = [...popEl.querySelectorAll("button")];
+    const bs = [...popEl.querySelectorAll("button:not(:disabled)")];
     const i = bs.indexOf(document.activeElement);
     bs[(i + (e.key === "ArrowDown" ? 1 : -1) + bs.length) % bs.length]?.focus();
   }
@@ -661,6 +746,7 @@ function renderGroups() {
       sh.innerHTML = SVG.chev + (s.kind === "branch" ? SVG.branch : SVG.folder);
       sh.append(el("span", "name", s.name));
       if (pinnedSub) sh.appendChild(el("span", "badge", "current"));
+      if (s.pr) sh.appendChild(prChip(s.pr));
       sh.appendChild(el("span", "n", `${s.sessions.length} · ${ago(s.updated_at)}`));
       if (s.exists && EMBED === "vscode") {
         // A VS Code terminal in this folder (the extension opens it).
@@ -866,6 +952,7 @@ function header(s) {
   document.title = `${s.title} · Tether`;
   const branch = s.git_branch && !(s.cwd || "").endsWith("/" + s.git_branch) ? s.git_branch : null;
   $("where").textContent = [home(s.cwd), branch].filter(Boolean).join(" · ");
+  paintHeaderPr();
 }
 
 function setActivity(a) {
@@ -3258,6 +3345,7 @@ function newSession(cwd, push) {
   saveDraft();
   es?.close(); es = null;
   current = null; sess = null; act = null; run = null; pending = [];
+  paintHeaderPr();
   resetQueue();
   stopReading();
   stopDictation(true);
