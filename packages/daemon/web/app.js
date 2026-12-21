@@ -573,6 +573,7 @@ function newMenuOpen(open) {
     const b = el("button");
     b.setAttribute("role", "menuitem");
     b.append(el("span", null, f.name), el("span", "p", home(f.path)));
+    b.title = `${f.name}\n${home(f.path)}`; // the full text, when the menu cuts it
     b.onclick = () => { newMenuOpen(false); newSession(f.path, true); document.body.classList.remove("side-open"); };
     return b;
   });
