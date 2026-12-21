@@ -1,5 +1,6 @@
 // The web app: Claude Code's conversations in the browser, with text and voice on top. This file
 // serves the page and the conversation (read and live). See DESIGN.md, "Web app".
+import { nativeBody } from "./ids.ts";
 import type { DatabaseSync } from "node:sqlite";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -324,7 +325,7 @@ async function post(db: DatabaseSync, req: IncomingMessage, action: RegExpMatchA
   try {
     let raw = "";
     for await (const chunk of req) raw += chunk;
-    body = raw ? JSON.parse(raw) : {};
+    body = nativeBody(raw ? JSON.parse(raw) : {});
   } catch {
     throw new RunError("bad_request", "The body is not JSON.");
   }

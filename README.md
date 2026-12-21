@@ -106,11 +106,20 @@ per minute: end the conversation when you do not use it.
   Move all sessions to Trash….
 - Title bar: mic (voice page), + (new Claude Code session), sort, refresh.
 
+## Session ids
+
+Tether shows and copies a session as `tether_<id>`, for example
+`tether_47438684-0ca6-4ee2-a35b-a754f8792450`. The part after `tether_` is the agent's own session
+id: a Claude Code session UUID, a Codex thread UUID or an Antigravity session UUID. Tether does not
+make new ids, because Claude Code resume, its panel link and the file names need the agent's id.
+The page URL (`/?session=tether_…`), the HTTP API and the CLI take both forms.
+
 ## CLI
 
 ```
 tether index              # index new lines once
 tether search <query>     # search from the terminal
+tether session <id>       # what a session id points to (agent, file, folder, title, page URL), as JSON
 tether serve              # watcher + HTTP API (what the launchd agent runs)
 tether install-agent      # install or update the launchd agent and Tether.app
 tether uninstall-agent    # remove them

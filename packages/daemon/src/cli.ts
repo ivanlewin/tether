@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// tether index | search <query> | serve | install-agent | uninstall-agent | set-openai-key
+// tether index | search <query> | session <id> | serve | install-agent | uninstall-agent | set-openai-key
 import { installAgent, uninstallAgent } from "./agent.ts";
 import { openDb } from "./db.ts";
 import { indexAll } from "./indexer.ts";
 import { search } from "./search.ts";
+import { nativeId, tetherId } from "./ids.ts";
 import { startServer, startWatcher, DEFAULT_PORT } from "./server.ts";
 import { checkKey, saveKeyInteractively } from "./voice.ts";
 import { configureCosts, describeKey, fetchOpenAISpend, knownKeys, rememberKey } from "./costs.ts";
@@ -22,10 +23,24 @@ switch (cmd) {
     const results = search(db, query, { limit: 15 });
     for (const r of results) {
       console.log(`\n${r.title.slice(0, 90)}  (${r.hit_count} hits, ${r.updated_at?.slice(0, 10)})`);
-      console.log(`  ${r.id}  ${r.cwd ?? ""}`);
+      console.log(`  ${tetherId(r.id)}  ${r.cwd ?? ""}`);
       for (const h of r.hits) console.log(`  ${h.role}/${h.kind}: ${h.snippet.replace(/\s+/g, " ")}`);
     }
     console.log(`\n${results.length} sessions in ${Math.round(performance.now() - t0)} ms`);
+    break;
+  }
+  case "session": {
+    // What a Tether id (tether_<uuid>) or an agent's own session id points to, as JSON.
+    const id = nativeId(rest[0] ?? "");
+    const row = db.prepare(
+      `select id, agent, path, cwd, git_branch, coalesce(custom_title, ai_title, first_prompt) as title,
+              started_at, updated_at, message_count from sessions where id = ?`,
+    ).get(id) as Record<string, unknown> | undefined;
+    if (!row) {
+      console.error(rest[0] ? `No session ${rest[0]} in the Tether index.` : "usage: tether session <tether_id | session id>");
+      process.exit(1);
+    }
+    console.log(JSON.stringify({ tether_id: tetherId(id), session_id: id, ...row, id: undefined, url: `http://127.0.0.1:${process.env.TETHER_PORT ?? DEFAULT_PORT}/?session=${tetherId(id)}` }, null, 2));
     break;
   }
   case "serve": {
@@ -94,6 +109,6 @@ switch (cmd) {
     break;
   }
   default:
-    console.error("usage: tether index | search <query> | serve | install-agent | uninstall-agent | set-openai-key | set-openai-admin-key | add-openai-key-id <key_…>");
+    console.error("usage: tether index | search <query> | session <id> | serve | install-agent | uninstall-agent | set-openai-key | set-openai-admin-key | add-openai-key-id <key_…>");
     process.exit(1);
 }

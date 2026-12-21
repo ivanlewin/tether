@@ -1,4 +1,5 @@
 // Local HTTP API and file watcher. Binds 127.0.0.1 only until phase 2 adds auth.
+import { nativeBody, nativeUrl } from "./ids.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { createServer, type IncomingMessage } from "node:http";
 import { existsSync, mkdirSync, watch } from "node:fs";
@@ -66,7 +67,7 @@ export function startWatcher(db: DatabaseSync, root = CLAUDE_PROJECTS, onChange?
 async function readJson(req: IncomingMessage): Promise<any> {
   let body = "";
   for await (const chunk of req) body += chunk;
-  return body ? JSON.parse(body) : {};
+  return nativeBody(body ? JSON.parse(body) : {});
 }
 
 export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
@@ -78,6 +79,7 @@ export function startServer(db: DatabaseSync, port = DEFAULT_PORT) {
   startPrWatch(db);
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
+    nativeUrl(url); // tether_<id> → the agent's own id (ids.ts)
     const send = (status: number, body: unknown) => {
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(body));

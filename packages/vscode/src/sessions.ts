@@ -95,7 +95,7 @@ export function workspaceContains(cwd: string): boolean {
 // in a window for that folder; that window's Tether picks the pending session up on activation.
 export async function openSession(context: vscode.ExtensionContext, s: Session, where?: "here" | "window") {
   if (s.agent === "codex") {
-    await vscode.env.openExternal(vscode.Uri.parse(`${daemonUrl()}/?session=${s.id}`));
+    await vscode.env.openExternal(vscode.Uri.parse(`${daemonUrl()}/?session=tether_${s.id}`));
     return;
   }
   if (!s.cwd || where === "here" || (where === undefined && workspaceContains(s.cwd))) {

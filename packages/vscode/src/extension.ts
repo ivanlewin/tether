@@ -116,7 +116,8 @@ export function activate(context: vscode.ExtensionContext) {
     }),
     cmd("tether.copySessionId", async (arg) => {
       if (!arg.sessionId) return;
-      await vscode.env.clipboard.writeText(arg.sessionId);
+      // The Tether id: "tether_" + the agent's own id (daemon src/ids.ts).
+      await vscode.env.clipboard.writeText(`tether_${arg.sessionId}`);
       vscode.window.setStatusBarMessage("Session id copied", 2000);
     }),
     cmd("tether.renameSession", async (arg) => {

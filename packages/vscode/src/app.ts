@@ -36,7 +36,7 @@ export function openApp(target: { session?: string; cwd?: string } = {}) {
   // The page offers this window's folder first for a new session.
   const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   if (folder) q.set("workspace", folder);
-  if (target.session) q.set("session", target.session);
+  if (target.session) q.set("session", `tether_${target.session.replace(/^tether_/, "")}`);
   else if (target.cwd) q.set("cwd", target.cwd);
   const src = `${daemonUrl()}/?${q}`;
   if (panel) {

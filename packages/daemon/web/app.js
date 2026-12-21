@@ -125,7 +125,8 @@ async function pageAct(name, extra) {
   const what = list.length === 1 ? `“${list[0].title}”` : plural(list.length, "session");
   switch (name) {
     case "copyId":
-      await navigator.clipboard.writeText(x.id);
+      // The Tether id: "tether_" + the agent's own id (daemon src/ids.ts).
+      await navigator.clipboard.writeText(`tether_${x.id}`);
       return listToast("Session id copied.");
     case "openInClaude":
       // The Claude Code extension's own link: VS Code opens the session in its panel.
@@ -799,7 +800,7 @@ function renderGroups() {
 
 function sessionRow(x) {
   const a = el("a", "sess");
-  a.href = `/?session=${x.id}`;
+  a.href = `/?session=tether_${x.id}`;
   a.setAttribute("aria-current", String(x.id === current));
   const l = live.get(x.id);
   if (l) a.appendChild(el("span", "dot " + (l.status || "")));
@@ -884,7 +885,7 @@ function selectAgent(agent, model = "") {
 $("cancelHandoff").onclick = () => { selectAgent(sess?.agent || "claude", sess?.model || ""); setStatus(""); compose(); };
 
 function open(id, push, replace) {
-  if (push) history[replace ? "replaceState" : "pushState"](null, "", `/?session=${id}`);
+  if (push) history[replace ? "replaceState" : "pushState"](null, "", `/?session=tether_${id}`);
   // The voice talks to one session; it ends when another one opens.
   // The voice goes on with its own conversation while another one is open (see talk()).
   saveDraft();
@@ -3740,7 +3741,7 @@ function askCard(a) {
 
 function fromUrl() {
   const p = new URLSearchParams(location.search);
-  const id = p.get("session"), cwd = p.get("cwd");
+  const id = p.get("session")?.replace(/^tether_/, ""), cwd = p.get("cwd");
   if (id && id !== current) open(id, false);
   else if (!id && cwd && cwd !== newCwd) newSession(cwd, false);
   if (p.get("video") === "1" && EMBED !== "vscode") {
